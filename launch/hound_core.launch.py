@@ -797,7 +797,7 @@ def _build_fcu_control_node(
     )
     print(f"[hound_core] fcu_control ll_controller={ll_controller}")
     return Node(
-        package="hound_core",
+        package="composite_sensing",
         executable="hound_fcu_control_modular_node",
         name="hound_fcu_control",
         output="screen",
