@@ -116,6 +116,7 @@ AckermannLlController::ManualCommand AckermannLlController::compute(const ImuSam
   float auto_wheelspeed_limit = 0.0f;
   bool safe_mode = true;
   float steering_max = 0.488f;
+  float steering_offset = 0.0f;
 
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -141,6 +142,7 @@ AckermannLlController::ManualCommand AckermannLlController::compute(const ImuSam
     auto_wheelspeed_limit = auto_wheelspeed_limit_;
     safe_mode = p_.safe_mode;
     steering_max = p_.steering_max;
+    steering_offset = p_.steering_offset;
   }
 
   if (!channel_init || !mode_init || !vesc_init || switch_pos == 0) {
@@ -178,7 +180,7 @@ AckermannLlController::ManualCommand AckermannLlController::compute(const ImuSam
 
   out.active = true;
   out.intervention = intervention;
-  out.steering_norm = steering_setpoint / steering_max;
+  out.steering_norm = std::clamp((steering_setpoint - steering_offset) / steering_max, -1.0f, 1.0f);
   out.throttle_duty = throttle_duty;
   out.wheelspeed_setpoint = wheelspeed_setpoint;
   out.steering_setpoint = steering_setpoint;
@@ -319,6 +321,7 @@ AckermannLlController::Params params_from_node(rclcpp::Node & node)
   AckermannLlController::Params lp;
   lp.erpm_gain = static_cast<float>(node.declare_parameter("ll.erpm_gain", 3166.6));
   lp.steering_max = static_cast<float>(node.declare_parameter("ll.steering_max", 0.488));
+  lp.steering_offset = static_cast<float>(node.declare_parameter("ll.steering_offset", 0.0));
   lp.wheelbase = static_cast<float>(node.declare_parameter("ll.wheelbase", 0.29));
   lp.cg_height = static_cast<float>(node.declare_parameter("ll.cg_height", 0.125));
   lp.wheelspeed_max = static_cast<float>(node.declare_parameter("ll.wheelspeed_max", 17.0));

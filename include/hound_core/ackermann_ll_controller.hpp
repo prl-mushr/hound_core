@@ -32,6 +32,9 @@ public:
   {
     float erpm_gain{3500.0f};
     float steering_max{0.488f};
+    /** Servo trim error (rad, LL steering units): the wheels sit at -steering_offset when commanded 0.
+     *  steering_norm = (setpoint - steering_offset) / steering_max, so a negative offset (drifts right) adds left. */
+    float steering_offset{0.0f};
     float wheelbase{0.29f};
     float cg_height{0.136f};
     float wheelspeed_max{17.0f};

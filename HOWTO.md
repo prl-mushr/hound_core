@@ -1,7 +1,7 @@
 # HOUND how-to
 
-Commands you actually run. Everything below is **inside `mushr_jazzy`** unless noted.
-Config SSoT: `hound_core/config/SSoT.yaml`.
+Run each command below inside `mushr_jazzy`, unless the step says otherwise.
+The config SSoT is `hound_core/config/SSoT.yaml`.
 
 ## Shell
 
@@ -15,22 +15,23 @@ mushr_jazzy
 #   RMW_IMPLEMENTATION=rmw_zenoh_cpp
 ```
 
-| Alias | What |
-|-------|------|
-| `cs` | Release `colcon build` of the workspace, then `source install/setup.bash` |
+| Alias | Action |
+|-------|--------|
+| `cs` | Release `colcon build` of the workspace. Then `source install/setup.bash`. |
 | `rviz` | `rviz2 -d .../hound_core/config/display_config.rviz` |
-| `rviz_sim` | Same, with `use_sim_time:=true` (bag `/clock`) |
-| `clear_map` | Drop live TSDF (`/hound_mapping/map_clear`) |
-| `clear_state` | EKF reset (`/hound_fcu_control/ekf_reset`) |
-| `trigger_aruco` | One-shot ArUco (`/aruco_registration/trigger`) |
-| `reset_mesh_pf` | Pause mesh_pf until the next ArUco hunt (`/mesh_pf/reset`) |
-| `vlcal` | Write vlcal extrinsics into SSoT (`apply_ssot --write`) |
-| `show_mesh` | Marker `/ply_mesh` for the low-poly map OBJ |
+| `rviz_sim` | Same command, with `use_sim_time:=true` (bag `/clock`). |
+| `clear_map` | Clear the live TSDF (`/hound_mapping/map_clear`). |
+| `clear_state` | Reset the EKF (`/hound_fcu_control/ekf_reset`). |
+| `trigger_aruco` | Run ArUco once (`/aruco_registration/trigger`). |
+| `reset_mesh_pf` | Pause mesh_pf until the next ArUco hunt (`/mesh_pf/reset`). |
+| `vlcal` | Write vlcal extrinsics into SSoT (`apply_ssot --write`). |
+| `show_mesh` | Publish marker `/ply_mesh` for the low-poly map OBJ. |
 
-Do **not** use the RViz **Camera** display on this box (second GL view aborts). Use **Image**. Plain `rviz2` (no `-d`) loads `/root/.rviz2/default.rviz` (old Unitree + nvblox plugin) and can abort too.
+Do not use the RViz Camera display on this box. A second GL view aborts the process. Use the Image display. Plain `rviz2` with no `-d` loads `/root/.rviz2/default.rviz`. That file has the old Unitree plugin and the nvblox plugin. That file can abort RViz.
+
+Build one package:
 
 ```bash
-# one package
 cd /root/colcon_ws
 colcon build --packages-select composite_sensing --symlink-install
 source /root/colcon_ws/install/setup.bash
@@ -42,7 +43,20 @@ source /root/colcon_ws/install/setup.bash
 ros2 launch hound_core hound_core.launch.py
 ```
 
-Enabled stages come from SSoT (`*.enabled`). Staggered bring-up.
+SSoT `*.enabled` selects the stages. `hound_core.launch.py` starts those stages in sequence.
+
+`robot.launch.py` is the same launch. Leave it for a shell bring-up.
+
+The browser control is a different package and does not start with the robot:
+
+```bash
+ros2 run hound_interface hound_interface
+# http://<this-host>:8770
+```
+
+`interface.stream_camera` in `SSoT.yaml` turns the camera picture on that page off (`false`) or on (`true`). The horizon and the stack controls stay. Restart the interface after changing it.
+
+That page swaps `hound_interface/config/SSoT_<name>.yaml` presets, restarts one stage, and can save the live session. `HOUND_SSOT` / `HOUND_ONLY` are how it drives this launch. Unset, the launch file still reads `config/SSoT.yaml`.
 
 ```bash
 rviz
@@ -59,20 +73,13 @@ trigger_aruco
 experiment_start   # clear_state, clear_map, reset mesh_pf, then ArUco hunt
 ```
 
-`experiment_start` pauses mesh_pf, runs the ArUco hunt (`trigger_timeout_s`),
-then mesh_pf seeds from **map←odom** and starts tracking. ArUco then
-releases that TF so mesh_pf owns `map→odom`. Enable `mesh_pf.enabled`
-and `wait_for_aruco_hunt: true`. Re-source `bashrc_common` for the alias.
+`experiment_start` pauses mesh_pf. It then runs the ArUco hunt (`trigger_timeout_s`). mesh_pf seeds from **map←odom** and starts tracking. ArUco then releases that TF. mesh_pf then owns `map→odom`. Set `mesh_pf.enabled` and `wait_for_aruco_hunt: true`. Source `bashrc_common` again to load the alias.
 
 ## Audio / TTS
 
-USB speaker (SSoT `tts.device`, default `plughw:CARD=Device,DEV=0`). Speaks
-bring-up, experiment steps (clear state / map, aligning TF, TF aligned),
-`/hal/recording`, plus free-form text.
+The USB speaker uses SSoT `tts.device`. The default device is `plughw:CARD=Device,DEV=0`. The speaker says the bring-up lines. It says the experiment steps. Those steps are clear state, clear map, aligning TF, and TF aligned. It says `/hal/recording`. It also says free-form text.
 
-Piper neural voice, offline after one download. `tts.voice`: `jarvis`
-(British male) or `friday` (British/Scottish female). Falls back to
-`espeak-ng` if the model is missing.
+Piper is a neural voice. Piper works offline after one download. Set `tts.voice` to `jarvis` (British male) or `friday` (British/Scottish female). The node uses `espeak-ng` when the model is missing.
 
 ```bash
 # one-time inside mushr_jazzy (alsa + Piper binary + Alan/Alba voices)
@@ -108,16 +115,22 @@ ros2 topic pub --once /hal/recording std_msgs/msg/Bool "{data: false}"
 speak Recording started          # alias → /hound/speak
 ```
 
-Add phrases under `tts.events` in SSoT (Bool / Empty / String topics).
+Add phrases under `tts.events` in SSoT. Those topics use Bool, Empty, or String.
+
+## Perception models only
+
+CLIPSeg + NanoSAM + YOLO-World, no mapping, no cameras, no nav. Ignores `segmentation.enabled` and `yolo_world.enabled`. RGB comes from the bag. YOLO-World reads the front camera only. Stage timing stays off unless `segmentation.profile` / `yolo_world.profile` is set in SSoT. With `segmentation.timing_log` set, those samples also append to that file.
+
+```bash
+ros2 launch hound_core hound_seg_mapping.launch.py mapping:=false \
+  bag:=/root/colcon_ws/bags_old/hound_2026_08_30-17_13_10
+```
 
 ## Bag: seg + mapping
 
-Does **not** start cameras / lidar / EKF / nav. Reads bag RGB, lidar, TF/odom.
-Ignores `segmentation.enabled` and `nvblox.enabled`.
+`hound_seg_mapping.launch.py` does not start cameras, lidar, the EKF, or nav. It reads bag RGB, lidar, and TF/odom. It ignores `segmentation.enabled` and `nvblox.enabled`.
 
-Default `prefix` is empty → SSoT names (`/hound_mapping/local_map`).
-`prefix:=debug` puts outputs under `/debug/...` so they do not overwrite
-bag topics. Inputs stay on SSoT names.
+The default `prefix` is empty. An empty prefix uses SSoT names (`/hound_mapping/local_map`). `prefix:=debug` writes outputs under `/debug/...`. Those outputs do not replace bag topics. Inputs stay on SSoT names.
 
 ```bash
 ros2 launch hound_core hound_seg_mapping.launch.py bag:=/path/to/bag
@@ -126,7 +139,7 @@ ros2 launch hound_core hound_seg_mapping.launch.py
 ros2 bag play /path/to/bag --clock
 ```
 
-Keep bag topics, write under `/debug`:
+Keep bag topics. Write under `/debug`:
 
 ```bash
 ros2 launch hound_core hound_seg_mapping.launch.py prefix:=debug bag:=/path/to/bag
@@ -140,10 +153,7 @@ ros2 launch hound_core hound_seg_mapping.launch.py use_sim_time:=false
 
 ### Planner problems from a bag
 
-Logs LocalMap + `control_state` at 1 Hz. Ctrl+C writes start/goal pairs
-(default: goal = pose **5 s** later, XY clamped to that map). Default dir:
-`/root/colcon_ws/planning_problems/<utc_stamp>/`. Needs
-`/hound_fcu_control/control_state` in the bag.
+The logger records LocalMap and `control_state` at 1 Hz. Ctrl+C writes the start/goal pairs. The default goal is the pose 5 s later. The logger clamps XY to that map. The default directory is `/root/colcon_ws/planning_problems/<utc_stamp>/`. The bag must contain `/hound_fcu_control/control_state`.
 
 ```bash
 ros2 launch hound_core hound_seg_mapping.launch.py \
@@ -153,8 +163,7 @@ ros2 bag play /path/to/bag --clock
 # Ctrl+C when done → snapshots/ + problems/ + problems_index.json
 ```
 
-Rebuild pairs without replaying the bag (first later pose **≥ 8 m** XY, not t+5 s).
-Keeps the original `problems/` folder:
+You can rebuild pairs without a bag replay. The first later pose must be at least 8 m in XY. That rule is not t+5 s. The command keeps the original `problems/` folder.
 
 ```bash
 PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 -m hound_nav.log_planning_problems \
@@ -162,8 +171,7 @@ PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 -m hound_nav.log_
   --min-dist 8 --until-min-dist --problems-subdir problems_8m
 ```
 
-IGHA* vs BiIGHA* (SSoT `nav.Planner_config`). `--free-costmap` = every cell 255
-(debug). Workspace `IGHAStar`, not IGHAStar_private.
+SSoT `nav.Planner_config` selects IGHA* or BiIGHA*. `--free-costmap` sets every cell to 255 (debug). Use the workspace package `IGHAStar`. Do not use IGHAStar_private.
 
 ```bash
 PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 -u \
@@ -177,15 +185,13 @@ PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 -u \
   --free-costmap --exp 5000 --problems-subdir problems_8m
 ```
 
-Plots + timing: `results_free_cost/` or `results_free_problems_8m/`
-(`cost_vs_expansions.png`, `success_vs_expansions.png`, `timing_metrics.json`).
-Omit `--free-costmap` to use logged cost. `--config /path.yaml` if not SSoT.
-`--plot-only` replots existing pickles. `--cruise-speed 3.0` overrides goal
-speed (default = logged `|v|` at the goal pose). After each search an OpenCV
-window shows costmap, path, start box, and goal (does not wait). `--no-cv-viz`
-to disable.
+Plots and timing go to `results_free_cost/` or `results_free_problems_8m/`. The files are `cost_vs_expansions.png`, `success_vs_expansions.png`, and `timing_metrics.json`. Omit `--free-costmap` to use the logged cost. Pass `--config /path.yaml` when the config is not SSoT.
 
-Viser one problem (host-network container → http://localhost:8081):
+`--plot-only` plots the existing pickles again. `--cruise-speed 3.0` sets a different goal speed. The default goal speed is the logged `|v|` at the goal pose.
+
+After each search, an OpenCV window draws the costmap, the path, the start box, and the goal. The window does not wait. Pass `--no-cv-viz` to disable that window.
+
+Open one problem in Viser. The container uses the host network. The page is http://localhost:8081.
 
 ```bash
 PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 -u \
@@ -205,9 +211,7 @@ ros2 bag play /path/to/bag --clock
 
 ## Mission manager only
 
-Does **not** start Dora nav or FCU. Ignores `nav.enabled` /
-`mission_manager.enabled`. Do not also run `hound_nav.launch.py` / core with
-mission_manager on (two nodes).
+`hound_mission_manager.launch.py` does not start Dora nav or the FCU. It ignores `nav.enabled` and `mission_manager.enabled`. Do not also run `hound_nav.launch.py`, or core, while mission_manager is on. Two mission_manager nodes will run.
 
 ```bash
 ros2 launch hound_core hound_mission_manager.launch.py
@@ -217,11 +221,11 @@ ros2 launch /root/colcon_ws/src/hound_core/launch/hound_mission_manager.launch.p
 
 ### RViz map-frame mission (`mode: rviz`)
 
-Play a bag that has the map (and TF so RViz Fixed Frame can be `map`).
-`record: true` appends **2D Goal Pose** clicks (`/goal_pose`) and latches
-`/hound_nav/mission/waypoints`. Clicks are **not** republished on
-`/goal_pose` (avoids a feedback loop). Ctrl+C or `~/save` writes
-`mission_file` (x/y/z/yaw, `frame_id: map`).
+Play a bag that contains the map and TF. RViz Fixed Frame can then be `map`.
+
+With `record: true`, the node appends each **2D Goal Pose** click (`/goal_pose`). The node latches `/hound_nav/mission/waypoints`. The node does not publish those clicks on `/goal_pose` again. That choice prevents a feedback loop.
+
+Ctrl+C or `~/save` writes `mission_file`. The file stores x, y, z, yaw, and `frame_id: map`.
 
 ```bash
 # SSoT: mode: rviz, frame_id: map, record: true, publish_goals: false
@@ -235,9 +239,7 @@ ros2 topic pub --once /mission_manager/undo std_msgs/msg/Empty {}
 ros2 topic pub --once /mission_manager/clear std_msgs/msg/Empty {}
 ```
 
-To **publish** a saved mission (current WP on `/goal_pose`): set
-`record: false`, `load_on_start: true`, `publish_goals: true`, then
-relaunch. Advance with:
+To publish a saved mission, set three keys. Set `record: false`. Set `load_on_start: true`. Set `publish_goals: true`. Start `hound_mission_manager.launch.py` again. The current waypoint is on `/goal_pose`. Advance with this command:
 
 ```bash
 ros2 topic pub --once /mission_manager/advance std_msgs/msg/Empty {}
@@ -245,7 +247,7 @@ ros2 topic pub --once /mission_manager/advance std_msgs/msg/Empty {}
 
 ### GPS mode (`mode: gps`)
 
-Needs FCU (or a bag) already up. Inputs:
+The FCU must already be up. A bag can supply the same topics. Inputs:
 
 ```bash
 ros2 topic hz /hound_fcu_control/gps/fix
@@ -256,8 +258,7 @@ ros2 topic echo /hound_fcu_control/mission/gps   # lat=x lon=y, frame wgs84
 ros2 topic hz /hound_fcu_control/control_state   # optional (odom-align)
 ```
 
-Outputs (latched). Empty until a GPS mission is accepted (fix_type ≥ 3,
-h_acc < `max_h_acc_m`):
+mission_manager latches the outputs. The topics stay empty until mission_manager accepts a GPS mission. Accept needs fix_type ≥ 3. Accept also needs h_acc < `max_h_acc_m`.
 
 ```bash
 ros2 topic echo /goal_pose
@@ -266,7 +267,7 @@ ros2 topic echo /hound_nav/mission/waypoints
 
 ## Nav only
 
-Expects `/hound_mapping/local_map` and `/hound_fcu_control/control_state` already up (live stack or bag). Set `nav.enabled: false` in SSoT if `hound_core.launch.py` is also running.
+`/hound_mapping/local_map` must already be up. `/hound_fcu_control/control_state` must already be up. The source can be the live stack or a bag. Set `nav.enabled: false` in SSoT when `hound_core.launch.py` is also running.
 
 ```bash
 ros2 launch hound_core hound_nav.launch.py
@@ -274,9 +275,7 @@ ros2 launch hound_core hound_nav.launch.py
 
 ### Nav bag → MP4 (live cv_viz)
 
-Same costmap / path / start box / goal / diagnostics HUD as the planner
-OpenCV window. Needs `/hound_mapping/local_map` in the bag; plan / state /
-goal / diagnostics are optional (held when present).
+The video uses the same view as the planner OpenCV window. That view is the costmap, the path, the start box, the goal, and the diagnostics HUD. The bag must contain `/hound_mapping/local_map`. Plan, state, goal, and diagnostics are optional. The script keeps the last sample of each topic that is present.
 
 ```bash
 PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 \
@@ -289,19 +288,22 @@ PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} python3 \
 
 ### CUDA JIT cache (clean rebuild)
 
-Planner / MPPI / tracking-cost `.so` files live on the bind mount, not
-`~/.cache`:
+The planner `.so` files are on the bind mount. The MPPI `.so` files are on the bind mount. The tracking-cost `.so` files are on the bind mount. They are not in `~/.cache`.
 
-`/root/colcon_ws/cache/torch_extensions/`
-(`TORCH_EXTENSIONS_DIR` in `bashrc_common`). A new Docker image does **not**
-need a rebuild if those `.so` files exist and the listed `.cpp`/`.cu` are
-older. Startup should print `[cuda_cache] reuse …/ighastar.so` (same for
-`mppi_analytical_bicycle`, `hound_tracking_cost`).
+The directory is `/root/colcon_ws/cache/torch_extensions/`. `bashrc_common` sets `TORCH_EXTENSIONS_DIR` to that path.
 
-Rebuild when you change those sources, nvcc flags, or the `.so` is corrupt.
+A new Docker image does not need a rebuild when both facts are true. The `.so` files exist. The listed `.cpp` and `.cu` files are older than those `.so` files.
+
+Startup should print `[cuda_cache] reuse …/ighastar.so`. The same line applies to `mppi_analytical_bicycle`. The same line applies to `hound_tracking_cost`.
+
+Rebuild when any of these is true:
+
+- You change those source files.
+- You change the nvcc flags.
+- An `.so` file is corrupt.
 
 ```bash
-# wipe + compile all three (uses SSoT Planner_config)
+# delete the cache, then compile all three (uses SSoT Planner_config)
 rm -rf /root/colcon_ws/cache/torch_extensions
 PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} \
   python3 -m hound_nav.jit_build --clean
@@ -309,7 +311,7 @@ PYTHONPATH=/root/colcon_ws/src/hound_nav:${PYTHONPATH} \
 #   ros2 run hound_nav jit_build_cuda --clean
 ```
 
-One-shot without wiping the folder first:
+This command rebuilds once. It does not delete the folder first.
 
 ```bash
 TORCH_EXTENSIONS_FORCE_REBUILD=1 \
@@ -317,29 +319,23 @@ TORCH_EXTENSIONS_FORCE_REBUILD=1 \
   python3 -m hound_nav.jit_build
 ```
 
-Skip pieces: `--skip-planner` / `--skip-dynamics` / `--skip-cost`.
-First Orin compile of IGHA* can take several minutes. Next `hound_nav.launch.py`
-should reuse the cache.
+Skip one piece with `--skip-planner`, `--skip-dynamics`, or `--skip-cost`. The first Orin compile of IGHA* can take several minutes. The next `hound_nav.launch.py` should reuse the cache.
 
 ## mesh_pf only
 
-Ignores `mesh_pf.enabled`. Default `prefix:=debug` → pose
-`/debug/localization/mesh_pose`, node `/debug/mesh_pf`. Cloud stays
-`/livox/cloud` (or SSoT `cloud_topic`). Live: `wait_for_aruco_hunt` holds
-until `experiment_start` / ArUco hunt ends, then seeds from **map←odom**
-∘ **odom←base** and tracks with **MICP-L** (`tracking_backend: micp`:
-raycast correspondences + point-to-plane). Set `tracking_backend: pf` for
-the particle filter instead. After handover the node latches **map←odom**
-(ArUco stops publishing it). Missing seed TF after a hunt stays idle
-(no bbox). Service `~/global_localization` re-scatters the PF bbox. Bag replay: `rviz_sim`.
+`hound_mesh_pf.launch.py` ignores `mesh_pf.enabled`. The default `prefix:=debug` sets the pose topic to `/debug/localization/mesh_pose`. The node name is `/debug/mesh_pf`. The cloud stays on `/livox/cloud`, or on SSoT `cloud_topic`.
 
-Vulkan RT (`raycast_backend: auto`) needs `libvulkan-dev` + `glslang-tools`
-**at cmake time**. Fresh box: run
-`composite_sensing/scripts/install_deps.sh` before the first
-`colcon build` of `composite_sensing` (one-shot: `hound_core/docs/context.md`
-§4b). Startup must say `backend=vulkan`. `backend=embree` with no
-`Vulkan RT unavailable` line means it was compiled Embree-only — install
-those packages and `colcon build --packages-select composite_sensing --cmake-force-configure`.
+On a live robot, `wait_for_aruco_hunt` holds the node. The hold ends when `experiment_start` runs, or when the ArUco hunt ends. The node then seeds from **map←odom** ∘ **odom←base**. It tracks with **MICP-L**.
+
+`tracking_backend: micp` means raycast correspondences plus point-to-plane. Set `tracking_backend: pf` to use the particle filter. After handover, the node latches **map←odom**. ArUco no longer publishes that TF.
+
+If the seed TF is missing after a hunt, the node stays idle and draws no bbox. Call `~/global_localization` to scatter the PF bbox again. For a bag replay, use `rviz_sim`.
+
+Vulkan RT (`raycast_backend: auto`) needs `libvulkan-dev` and `glslang-tools` at cmake time. On a fresh box, run `composite_sensing/scripts/install_deps.sh` before the first `colcon build` of `composite_sensing`. The one-time notes are in `hound_core/docs/context.md` §4b.
+
+Startup must print `backend=vulkan`. `backend=embree` with no `Vulkan RT unavailable` line means the build used Embree only. Install those packages. Then run:
+
+`colcon build --packages-select composite_sensing --cmake-force-configure`
 
 ```bash
 ros2 launch hound_core hound_mesh_pf.launch.py prefix:=debug bag:=/path/to/bag
@@ -353,13 +349,9 @@ ros2 service call /debug/mesh_pf/global_localization std_srvs/srv/Empty
 
 ## Author lethal overlay (RViz)
 
-Does **not** edit the LayerCake. Mapping ANDs the mask onto LocalMap cost
-(`0` = lethal). Empty `nvblox.lethal_map_path` = all free.
+`hound_author_lethal.launch.py` does not edit the LayerCake. Mapping applies the mask to the LocalMap cost with AND. Cost `0` means lethal. An empty `nvblox.lethal_map_path` means all cells are free.
 
-Launch starts a **dedicated** RViz (`author_lethal.rviz`, Fixed Frame
-`map`) and publishes the OBJ (`mesh_pf.map_file`) on `/ply_mesh`. No bag.
-**2D Pose Estimate** (`/initialpose`) adds vertices. Click within **1 m of
-the first vertex** (≥3 points) to close and save.
+`hound_author_lethal.launch.py` starts one RViz process (`author_lethal.rviz`, Fixed Frame `map`). It publishes the OBJ (`mesh_pf.map_file`) on `/ply_mesh`. It does not play a bag. **2D Pose Estimate** (`/initialpose`) adds vertices. Click within **1 m** of the first vertex to close the shape and save it. The shape needs at least 3 points.
 
 ```bash
 ros2 launch hound_core hound_author_lethal.launch.py
@@ -367,7 +359,7 @@ ros2 topic pub --once /lethal_author/undo std_msgs/msg/Empty {}
 ros2 service call /lethal_author/save std_srvs/srv/Trigger {}
 ```
 
-Then set SSoT and **restart** mapping (overlay loads once at startup):
+Then set the SSoT path below. Restart mapping after that. The overlay loads once, at mapping startup.
 
 ```yaml
 nvblox:
@@ -376,8 +368,7 @@ nvblox:
 
 ## Save map / mesh
 
-LayerCake is the persistent TSDF. LocalMap (elevation + cost) is a live topic;
-latch it and write the last grid:
+LayerCake is the persistent TSDF. LocalMap is a live topic. LocalMap carries elevation and cost. Latch LocalMap, then write the last grid.
 
 ```bash
 # queue LayerCake write (path from nvblox.layer_cake_path)
@@ -395,32 +386,27 @@ python3 /root/colcon_ws/src/hound_mapping/scripts/save_elevation.py --serve
 ros2 service call /save_elevation/save std_srvs/srv/Trigger
 ```
 
-Restart mapping to load a prior. Gap-fill uses the **LayerCake**
-(`nvblox.prior_layer_cake_path`), not the elev yaml. `prior_xyz_yaw` is
-T_odom_prior (xyz m + yaw rad); leave identity when live odom matches the save.
+Restart mapping to load a prior map. Gap-fill reads the LayerCake at `nvblox.prior_layer_cake_path`. Gap-fill does not read the elev yaml. `prior_xyz_yaw` is T_odom_prior (xyz in m, yaw in rad). Leave identity when live odom matches the saved pose.
 
-`nvblox.save_map_odom_tf: true` (default) snapshots `/tf_static` **map←odom**
-next to the cake as `<stem>.map_odom.yaml` on LayerCake save.
+`nvblox.save_map_odom_tf: true` is the default. On a LayerCake save, the node writes `/tf_static` **map←odom** beside the cake. The file name is `<stem>.map_odom.yaml`.
 
-That TF is the ArUco lock from the record session (also in the bag as
-`/tf_static`). Play the bag so mapping has seen it, then save. Same sidecar
-format as ArUco (`source: file` republishes it without the detector).
+That TF is the ArUco lock from the record session. The bag also stores it on `/tf_static`. Play the bag until mapping receives that TF. Then save. The sidecar format is the same format ArUco writes. `source: file` publishes that TF again, with no detector.
 
-Bag already has map←odom, no remapping:
+The bag already has map←odom. You do not need to remap frames.
 
 ```bash
 ros2 run aruco_registration extract_bag_tf --bag /path/to/bag \
   --out /root/colcon_ws/maps/hound_tsdf.map_odom.yaml
 ```
 
-ArUco write-now (without saving the cake):
+Write the ArUco TF now, without a cake save:
 
 ```bash
 ros2 service call /map_odom_from_aruco/save_tf std_srvs/srv/Trigger
 ```
 
 ```bash
-# oneshot mesh export. ros2 run does NOT read SSoT — pass nvblox.layer_cake_path.
+# one mesh export. ros2 run does NOT read SSoT — pass nvblox.layer_cake_path.
 ros2 run hound_mapping layercake_to_mesh_node --ros-args \
   -p layer_cake_path:=/root/colcon_ws/maps/Allen_backside_0/hound_tsdf.layercake \
   -p mesh_ply_path:=/root/colcon_ws/maps/Allen_backside_0/hound_tsdf_mesh.ply
@@ -440,7 +426,7 @@ python3 /root/colcon_ws/src/hound_mapping/scripts/show_mesh.py \
 
 ## Calib (vlcal)
 
-Full notes: `scripts/vlcal/README.md`.
+Full notes are in `scripts/vlcal/README.md`.
 
 ```bash
 cd /root/colcon_ws/src/hound_core/scripts/vlcal
@@ -451,10 +437,10 @@ cd /root/colcon_ws/src/hound_core/scripts/vlcal
 
 ## Record a bag
 
-RC HAL can toggle `/hal/record`. Manual:
+RC on the interface toggles `/hal/record` (channel 4 in `SSoT.yaml`). For a manual record, run:
 
 ```bash
 ros2 bag record -a -o /root/colcon_ws/bags/run_$(date +%Y_%m_%d-%H_%M_%S)
 ```
 
-vlcal bags: `scripts/vlcal/README.md` (`/root/colcon_ws/calib/vlcal/...`).
+vlcal bag notes are in `scripts/vlcal/README.md` (`/root/colcon_ws/calib/vlcal/...`).

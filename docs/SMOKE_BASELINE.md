@@ -5,7 +5,7 @@ No stock `camera` / Isaac `vslam` SSoT blocks.
 
 | Block | Key flags |
 |-------|-----------|
-| `stereo_composite` | `enabled: true`, `architecture: modular`, color on, depth on |
+| `stereo_composite` | `enabled: true`, color on, depth on |
 | `segmentation` | `enabled: true` |
 | `yolo_world` | `enabled: false` (optional) |
 | `nvblox` | enable for map smoke; `backend: hound` (default) or `ros` |

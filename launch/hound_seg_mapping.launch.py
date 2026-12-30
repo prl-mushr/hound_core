@@ -5,7 +5,7 @@ Does NOT start cameras, lidar, EKF, nav, or LL. Expect those from
 ``hound_core.launch.py`` or a bag (RGB, lidar, TF / odom).
 
 Ignores ``segmentation.enabled`` and ``nvblox.enabled`` so this graph can
-run while those flags are off in SSoT.
+run while those flags are off in SSoT. ``mapping:=false`` skips hound_mapping.
 
 Optional ``prefix`` (default empty = SSoT names). Non-empty namespaces
 *outputs* so they do not collide with topics already in the bag:
@@ -47,6 +47,18 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _yolo_actions(yw: dict) -> list:
+    import importlib.util
+
+    path = Path(__file__).resolve().with_name("hound_core.launch.py")
+    spec = importlib.util.spec_from_file_location("hound_core_launch_mod", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod._build_yolo_world_dora_actions(yw)
+
+
 from hound_launch_common import (  # noqa: E402
     apply_output_topic_prefix,
     build_hound_mapping_node,
@@ -88,11 +100,20 @@ def _setup(context, *args, **kwargs):
     acts = []
     if use_sim:
         acts.append(SetParameter(name="use_sim_time", value=True))
+    run_mapping = _truthy(LaunchConfiguration("mapping").perform(context))
+    if not run_mapping:
+        yw = dict(ssot.get("yolo_world") or {})
+        model = str(yw.get("model") or "")
+        if model and not model.startswith("/"):
+            weight = Path("/root/colcon_ws") / model
+            if weight.is_file():
+                yw["model"] = str(weight)
     acts.extend(
         [
             LogInfo(
                 msg=(
-                    f"[hound_seg_mapping] seg + mapping (SSoT {ssot_file}); "
+                    f"[hound_seg_mapping] seg"
+                    f"{' + mapping' if run_mapping else ' only'} (SSoT {ssot_file}); "
                     f"ignores enabled flags; prefix={prefix or '(none)'} "
                     f"use_sim_time={use_sim}"
                 )
@@ -109,7 +130,16 @@ def _setup(context, *args, **kwargs):
                 )
             ),
             *build_segmentation_dora_actions(seg),
-            build_hound_mapping_node(nvblox, sc, seg, lidar),
+            *(
+                []
+                if run_mapping
+                else _yolo_actions(yw)
+            ),
+            *(
+                [build_hound_mapping_node(nvblox, sc, seg, lidar)]
+                if run_mapping
+                else []
+            ),
         ]
     )
     log_problems = _truthy(LaunchConfiguration("log_problems").perform(context))
@@ -187,6 +217,11 @@ def generate_launch_description():
                 "bag",
                 default_value="",
                 description="Optional rosbag path; played with --clock",
+            ),
+            DeclareLaunchArgument(
+                "mapping",
+                default_value="true",
+                description="false = Dora CLIPSeg + NanoSAM only (no hound_mapping)",
             ),
             DeclareLaunchArgument(
                 "log_problems",

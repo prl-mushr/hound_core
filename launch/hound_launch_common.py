@@ -386,6 +386,7 @@ def build_segmentation_dora_actions(seg: dict) -> list:
         "overlay_alpha": float(seg.get("overlay_alpha", 0.5)),
         "profile": bool(seg.get("profile", False)),
         "profile_every": int(seg.get("profile_every", 30)),
+        "timing_log": str(seg.get("timing_log", "") or ""),
         "pipeline_queue_size": queue_size,
         "use_cuda_streams": bool(seg.get("use_cuda_streams", True)),
         "publish_coarse_traversability": bool(
@@ -513,6 +514,13 @@ def build_segmentation_dora_actions(seg: dict) -> list:
 
 
 def find_ssot() -> str:
+    # HOUND_SSOT lets hound_interface point one stage at a session copy.
+    # Unset → canonical SSoT.yaml (robot.launch.py fallback).
+    override = os.getenv("HOUND_SSOT", "").strip()
+    if override:
+        if os.path.isfile(override):
+            return override
+        raise RuntimeError(f"HOUND_SSOT is set but not a file: {override}")
     candidates = []
     workspace_root = os.getenv("ROS_WORKSPACE")
     if workspace_root:
@@ -1689,30 +1697,21 @@ def apply_hal_camera_defaults(hal: dict, cam: dict) -> dict:
     return params
 
 
-def build_lidar_mesh_composite_node(lidar: dict) -> Node:
-    """In-process lidar SDK + static TF + optional deskew (composite_sensing)."""
+def build_lidar_mesh_composite_node(lidar: dict, *, fuse_gps: bool = False) -> Node:
+    """In-process lidar SDK + static TF + FAST-LIO, which deskews with the lidar's IMU (composite_sensing).
+
+    ``lidar.composite.fast_lio``: map_dir (saved maps; empty = neither load nor save), map_radius_m, gps_topic.
+    The EKF's fused GPS is only published with ``fcu_control.fuse_gps``; otherwise the receiver's own fix is used.
+    """
     comp = dict(lidar.get("composite") or {})
     deskew = dict(comp.get("deskew") or lidar.get("deskew") or {})
     xyz = lidar.get("xyz") or [0.0, 0.0, 0.1]
     rpy = lidar.get("rpy") or [180.0, -15.0, 0.0]
-    cloud_frame = str(lidar.get("cloud_frame", "unilidar_lidar"))
-    # Nested ROS params: deskew.enable / deskew.motion_frame / ...
+    fast_lio = dict(comp.get("fast_lio") or {})
+    cloud_frame = str(lidar.get("cloud_frame", "livox_frame"))
     deskew_enable = bool(deskew.get("enabled", deskew.get("enable", True)))
-    motion_frame = str(
-        deskew.get(
-            "motion_frame",
-            deskew.get("target_frame", "odom"),  # legacy alias
-        )
-    )
-    if motion_frame == cloud_frame:
-        print(
-            f"[hound_core] WARN: deskew.motion_frame={motion_frame!r} equals "
-            "cloud_frame — deskew will no-op; use odom"
-        )
-        motion_frame = "odom"
     params = {
-        "lidar_backend": str(lidar.get("backend", "unitree")),
-        "port": str(lidar.get("port", "/dev/ttyUSB0")),
+        "lidar_backend": str(lidar.get("backend", "livox")),
         "lidar_ip": str(lidar.get("lidar_ip", "")),
         "local_ip": str(lidar.get("local_ip", "")),
         "lidar_port": int(lidar.get("lidar_port", 0) or 0),
@@ -1731,10 +1730,9 @@ def build_lidar_mesh_composite_node(lidar: dict) -> Node:
         "rpy.pitch": float(rpy[1]),
         "rpy.yaw": float(rpy[2]),
         "range_min": float(lidar.get("range_min", 0.4)),
-        "range_max": float(lidar.get("range_max", 50.0)),
-        "cloud_scan_num": int(lidar.get("cloud_scan_num", 18)),
+        "range_max": float(lidar.get("range_max", 70.0)),
         "publish_cloud": bool(comp.get("publish_cloud", True)),
-        "cloud_topic": str(lidar.get("cloud_topic", "/unilidar/cloud")),
+        "cloud_topic": str(lidar.get("cloud_topic", "/livox/cloud")),
         "publish_raw_cloud": bool(
             deskew.get("publish_raw_cloud", comp.get("publish_raw_cloud", False))
         ),
@@ -1747,9 +1745,7 @@ def build_lidar_mesh_composite_node(lidar: dict) -> Node:
         ),
         "temp_query_period_s": float(lidar.get("temp_query_period_s", 2.0)),
         "core_temp_warn_c": float(lidar.get("core_temp_warn_c", 55.0)),
-        "cloud_stale_warn_s": float(lidar.get("cloud_stale_warn_s", 5.0)),
         "status_log_period_s": float(lidar.get("status_log_period_s", 60.0)),
-        "enable_imu": bool(lidar.get("enable_imu", False)),
         "imu_frame": str(lidar.get("imu_frame", "livox_imu")),
         "imu_topic": str(lidar.get("imu_topic", "/livox/imu")),
         "imu_xyz.x": float((lidar.get("imu_xyz") or [0.011, 0.02329, -0.04412])[0]),
@@ -1759,21 +1755,20 @@ def build_lidar_mesh_composite_node(lidar: dict) -> Node:
         "imu_rpy.pitch": float((lidar.get("imu_rpy") or [0.0, 0.0, 0.0])[1]),
         "imu_rpy.yaw": float((lidar.get("imu_rpy") or [0.0, 0.0, 0.0])[2]),
         "deskew.enable": deskew_enable,
-        "deskew.motion_frame": motion_frame,
-        "deskew.odom_topic": str(deskew.get("odom_topic", "/ekf/odometry")),
-        "deskew.pose_buffer_s": float(deskew.get("pose_buffer_s", 1.0)),
-        "deskew.reference": str(
-            deskew.get("reference", deskew.get("deskew_reference", "end"))
-        ),
-        "deskew.warn_ms": float(deskew.get("warn_ms", 40.0)),
         "deskew.wire_latency_ms": float(deskew.get("wire_latency_ms", 20.0)),
+        "fast_lio.map_dir": str(fast_lio.get("map_dir", "") or ""),
+        "fast_lio.map_radius_m": float(fast_lio.get("map_radius_m", 100.0)),
+        "fast_lio.gps_topic": str(
+            fast_lio.get("gps_topic")
+            or ("/hound_fcu_control/gps/fused" if fuse_gps else "/hound_fcu_control/gps/fix")
+        ),
     }
     print(
         f"[hound_core] lidar_mesh_composite ENABLED: backend={params['lidar_backend']} "
         f"lidar_ip={params['lidar_ip'] or '(n/a)'} "
-        f"cloud={params['cloud_topic']} imu={'on -> ' + params['imu_topic'] if params['enable_imu'] else 'off'} "
-        f"deskew={'on' if deskew_enable else 'off'} "
-        f"odom={params['deskew.odom_topic']} motion={motion_frame}"
+        f"cloud={params['cloud_topic']} imu={params['imu_topic']} "
+        f"deskew={'FAST-LIO' if deskew_enable else 'off'} "
+        f"map_dir={params['fast_lio.map_dir'] or '(maps not saved)'} gps={params['fast_lio.gps_topic']}"
     )
     return Node(
         package="composite_sensing",
@@ -1919,20 +1914,16 @@ def _mesh_pf_init_bb(mesh_pf: dict) -> dict:
     return {}
 
 
-def _mesh_pf_rpy_range_rad(mesh_pf: dict, key: str, default_deg: list) -> tuple:
-    """SSoT init_roll/pitch/yaw are degrees; ROS params are radians."""
-    raw = mesh_pf.get(key, default_deg)
-    if isinstance(raw, (list, tuple)) and len(raw) >= 2:
-        lo, hi = float(raw[0]), float(raw[1])
-    else:
-        lo, hi = float(default_deg[0]), float(default_deg[1])
-    return math.radians(lo), math.radians(hi)
+_MESH_PF_INT = {"mushr_init_headings", "mushr_conf_history", "mushr_regions", "mushr_regional_rounds"}
 
 
 def build_mesh_pf_node(
     mesh_pf: dict, lidar: dict = None, *, prefix: str = ""
 ) -> Node:
-    """Standalone constant-twist mesh particle filter (Vulkan RT / Embree).
+    """Mesh particle filter (composite_sensing mesh_pf_node, Vulkan ray query).
+
+    The map needs its .traversable file (``ros2 run composite_sensing make_traversable MAP``).
+    Every ``mushr_*`` key of the block goes to the node as it is.
 
     ``prefix`` namespaces the node and the pose pub (cloud stays on SSoT name).
     """
@@ -1940,9 +1931,6 @@ def build_mesh_pf_node(
     xyz = mesh_pf.get("xyz") or lidar.get("xyz") or [0.0, 0.0, 0.1]
     rpy = mesh_pf.get("rpy") or lidar.get("rpy") or [180.0, -15.0, 0.0]
     bb = _mesh_pf_init_bb(mesh_pf)
-    roll_rng = _mesh_pf_rpy_range_rad(mesh_pf, "init_roll", [-45.0, 45.0])
-    pitch_rng = _mesh_pf_rpy_range_rad(mesh_pf, "init_pitch", [-45.0, 45.0])
-    yaw_rng = _mesh_pf_rpy_range_rad(mesh_pf, "init_yaw", [-180.0, 180.0])
     params = {
         "cloud_topic": str(mesh_pf.get("cloud_topic", lidar.get("cloud_topic", "/livox/cloud"))),
         "pose_topic": str(mesh_pf.get("pose_topic", "/localization/mesh_pose")),
@@ -1967,73 +1955,6 @@ def build_mesh_pf_node(
         "init_tf_trans_std_m": float(mesh_pf.get("init_tf_trans_std_m", 0.2)),
         "init_tf_rot_std_deg": float(mesh_pf.get("init_tf_rot_std_deg", 3.0)),
         "init_tf_timeout_s": float(mesh_pf.get("init_tf_timeout_s", 10.0)),
-        "tracking_use_odom_tf": bool(mesh_pf.get("tracking_use_odom_tf", True)),
-        "tracking_motion": str(mesh_pf.get("tracking_motion", "")),
-        "tracking_backend": str(mesh_pf.get("tracking_backend", "micp")),
-        "micp_iterations": int(mesh_pf.get("micp_iterations", 5)),
-        "micp_samples": int(mesh_pf.get("micp_samples", 1024)),
-        "micp_max_dist_m": float(mesh_pf.get("micp_max_dist_m", 0.5)),
-        "micp_adaptive_max_dist_min_m": float(
-            mesh_pf.get("micp_adaptive_max_dist_min_m", 0.05)
-        ),
-        "debug_odom_drift": bool(mesh_pf.get("debug_odom_drift", False)),
-        "debug_odom_drift_trans_std_m": float(
-            mesh_pf.get("debug_odom_drift_trans_std_m", 0.005)
-        ),
-        "debug_odom_drift_z_std_m": float(
-            mesh_pf.get("debug_odom_drift_z_std_m", 0.001)
-        ),
-        "debug_odom_drift_rot_std_deg": float(
-            mesh_pf.get("debug_odom_drift_rot_std_deg", 0.05)
-        ),
-        "still_trans_noise_m": float(mesh_pf.get("still_trans_noise_m", 0.05)),
-        "still_rot_noise_deg": float(mesh_pf.get("still_rot_noise_deg", 3.0)),
-        "still_rp_noise_deg": float(
-            mesh_pf.get(
-                "still_rp_noise_deg", mesh_pf.get("still_rot_noise_deg", 3.0)
-            )
-        ),
-        "still_yaw_noise_deg": float(
-            mesh_pf.get(
-                "still_yaw_noise_deg", mesh_pf.get("still_rot_noise_deg", 3.0)
-            )
-        ),
-        "dist_noise_gain": float(mesh_pf.get("dist_noise_gain", 0.1)),
-        "rot_noise_gain": float(mesh_pf.get("rot_noise_gain", 0.2)),
-        "rot_rp_noise_gain": float(
-            mesh_pf.get("rot_rp_noise_gain", mesh_pf.get("rot_noise_gain", 0.2))
-        ),
-        "rot_yaw_noise_gain": float(
-            mesh_pf.get("rot_yaw_noise_gain", mesh_pf.get("rot_noise_gain", 0.2))
-        ),
-        "tracking_still_trans_noise_m": float(mesh_pf.get("tracking_still_trans_noise_m", 0.01)),
-        "tracking_still_rot_noise_deg": float(mesh_pf.get("tracking_still_rot_noise_deg", 0.5)),
-        "tracking_still_rp_noise_deg": float(
-            mesh_pf.get(
-                "tracking_still_rp_noise_deg",
-                mesh_pf.get("tracking_still_rot_noise_deg", 0.5),
-            )
-        ),
-        "tracking_still_yaw_noise_deg": float(
-            mesh_pf.get(
-                "tracking_still_yaw_noise_deg",
-                mesh_pf.get("tracking_still_rot_noise_deg", 0.5),
-            )
-        ),
-        "tracking_dist_noise_gain": float(mesh_pf.get("tracking_dist_noise_gain", 0.02)),
-        "tracking_rot_noise_gain": float(mesh_pf.get("tracking_rot_noise_gain", 0.05)),
-        "tracking_rot_rp_noise_gain": float(
-            mesh_pf.get(
-                "tracking_rot_rp_noise_gain",
-                mesh_pf.get("tracking_rot_noise_gain", 0.05),
-            )
-        ),
-        "tracking_rot_yaw_noise_gain": float(
-            mesh_pf.get(
-                "tracking_rot_yaw_noise_gain",
-                mesh_pf.get("tracking_rot_noise_gain", 0.05),
-            )
-        ),
         "xyz.x": float(xyz[0]),
         "xyz.y": float(xyz[1]),
         "xyz.z": float(xyz[2]),
@@ -2041,24 +1962,25 @@ def build_mesh_pf_node(
         "rpy.pitch": float(rpy[1]),
         "rpy.yaw": float(rpy[2]),
         "localize_hz": float(mesh_pf.get("localize_hz", 10.0)),
-        "num_particles": int(mesh_pf.get("num_particles", 100000)),
-        "tracking_particles": int(mesh_pf.get("tracking_particles", 10000)),
-        "beam_samples": int(mesh_pf.get("beam_samples", 64)),
+        "num_particles": int(mesh_pf.get("num_particles", 1024)),
+        "beam_samples": int(mesh_pf.get("beam_samples", 1024)),
+        "max_ray_range_m": float(mesh_pf.get("max_ray_range_m", lidar.get("range_max", 70.0))),
+        "map_odom_lowpass_tau_s": float(mesh_pf.get("map_odom_lowpass_tau_s", 0.0)),
         "global_init_on_start": bool(mesh_pf.get("global_init_on_start", True)),
-        "raycast_backend": str(mesh_pf.get("raycast_backend", "auto")),
         "init_bb.xmin": float(bb.get("xmin", -20.0)),
         "init_bb.ymin": float(bb.get("ymin", -20.0)),
         "init_bb.zmin": float(bb.get("zmin", 0.0)),
         "init_bb.xmax": float(bb.get("xmax", 20.0)),
         "init_bb.ymax": float(bb.get("ymax", 20.0)),
         "init_bb.zmax": float(bb.get("zmax", 2.0)),
-        "init_roll.min": roll_rng[0],
-        "init_roll.max": roll_rng[1],
-        "init_pitch.min": pitch_rng[0],
-        "init_pitch.max": pitch_rng[1],
-        "init_yaw.min": yaw_rng[0],
-        "init_yaw.max": yaw_rng[1],
     }
+    for key, value in mesh_pf.items():
+        if key.startswith("mushr_"):
+            params[key] = (
+                value if isinstance(value, bool)
+                else int(value) if key in _MESH_PF_INT
+                else float(value)
+            )
     extra: dict = {}
     prefix = str(prefix or "").strip().strip("/")
     if prefix:
@@ -2072,11 +1994,6 @@ def build_mesh_pf_node(
         f"[hound_core] mesh_pf ENABLED: cloud={params['cloud_topic']} "
         f"map={params['map_file'] or '(missing)'} pose={params['pose_topic']} "
         f"particles={params['num_particles']}"
-        + (
-            f" tracking={params['tracking_particles']}"
-            if int(params.get("tracking_particles", 0) or 0)
-            else ""
-        )
         + (
             f" seed={params['init_tf_parent']}←{params['init_tf_child']}"
             if params.get("init_from_tf")

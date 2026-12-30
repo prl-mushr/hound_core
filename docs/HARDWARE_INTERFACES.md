@@ -12,8 +12,6 @@ Launch always starts `hound_fcu_control_modular_node`. Controllers self-register
 adding a new robot type means adding one controller file + one CMake source line
 + setting `ll_controller` in that robot's SSoT.
 
-`realsense_cuvslam.architecture: legacy|modular` remains an independent A/B switch.
-
 ## Modular layout
 
 ```
@@ -42,7 +40,6 @@ VslamBackend (cuVSLAM) ──► odom / TF
 Camera (modular):
 
 ```bash
-# SSoT: realsense_cuvslam.architecture: modular
 ros2 topic hz /visual_slam/tracking/odometry
 ros2 topic hz /camera/color/image_raw   # if enable_color
 ```

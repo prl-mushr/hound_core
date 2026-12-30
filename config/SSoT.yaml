@@ -17,6 +17,11 @@
 #   launch            staggered bring-up delay
 # =============================================================================
 
+# Operator page only. Launch ignores this. false: no JPEG and no H.264.
+# The stage light still watches the color topic.
+interface:
+  stream_camera: true
+
 # In-process stereo + cuVSLAM (exclusive USB). Topics: /{camera_name}/color|depth/...
 # Extrinsics: parent_frame → {camera_name}_link (xyz m, rpy deg).
 # VSLAM measurement child = base_link; EKF owns odom → base_link TF.
@@ -41,7 +46,6 @@
 #       camera_front_link→camera_{left,right}_link = cameras.camera_{left,right}.xyz/rpy
 stereo_composite:
   enabled: true
-  architecture: modular
   backend: realsense
   parent_frame: camera_front_link
   odom_topic: /visual_slam/tracking/odometry
@@ -62,6 +66,17 @@ stereo_composite:
   clip_distance: 10.0
   initial_reset: false
   align_depth: false
+  # native | ess | ffs. ffs is Fast-FoundationStereo (TAO bp2, no plugin).
+  # An engine only loads in the TensorRT version that built it: composite_sensing/scripts/build_ffs_engine.py.
+  # FFS input is 512x288, 4 iterations. Disparity cap is the export max_disp.
+  # Cameras run one after the other. Per camera on this Orin: 75 ms, or 148 ms with ffs_640x384_it8_b1_trt11.engine.
+  depth_backend: native
+  ffs_engine: /root/colcon_ws/ess/ffs_512x288_it4_b1_trt11.engine
+  ffs_max_disparity_px: 192.0
+  ess_engine: /root/colcon_ws/ess/ess_b3_fp16.engine
+  ess_plugin: /root/colcon_ws/ess/ess_plugins.so
+  ess_conf_threshold: 0.35
+  ess_max_disparity_px: 10000.0
   # Published color is undistorted (pinhole, D=0) on /{name}/color/image_raw.
   # Multi-cam color phase sync (POSIX shm, no ROS): front is master; left/right
   # lock stride phase to the sensor frame nearest (front_publish_stamp + 1/pub_fps).
@@ -85,8 +100,8 @@ stereo_composite:
       color_publish_fps: 10.0
       depth_publish_fps: 10.0
       parent_frame: base_link
-      xyz: [0.121473, 0.032573, 0.061030]
-      rpy: [0.544, 1.518, 0.924]
+      xyz: [0.120503, 0.047851, 0.051261]  # CAD (big hound viewer, 2026-12-22)
+      rpy: [0.754, 1.511, 0.816]
       # rpy: [0.0, 0.0, 0.0]
     camera_left:
       camera_name: camera_left
@@ -106,8 +121,8 @@ stereo_composite:
       color_publish_fps: 10.0
       depth_publish_fps: 10.0
       
-      xyz: [-0.078877, 0.040504, 0.037762]
-      rpy: [-1.787, 0.626, 135.608]
+      xyz: [-0.084123, 0.001091, 0.094400]  # CAD (big hound viewer, 2026-12-22)
+      rpy: [0.000, 0.000, 134.919]
     camera_right:
       camera_name: camera_right
       serial_number: "825312070949"
@@ -125,13 +140,13 @@ stereo_composite:
       depth_fps: 30
       color_publish_fps: 10.0
       depth_publish_fps: 10.0
-      xyz: [-0.057682, -0.075743, 0.137197]
-      rpy: [-0.461, 1.868, -133.999]
+      xyz: [-0.059339, -0.120805, 0.094400]  # CAD (big hound viewer, 2026-12-22)
+      rpy: [0.000, 0.000, -134.919]
 
 # Livox Mid-360(S) via composite (SDK in-process). Host NIC on same subnet.
 # base_link → livox_frame (xyz/rpy) is the lidar anchor for vlcal → camera mounts above.
 lidar:
-  enabled: true
+  enabled: false
   backend: livox
   lidar_ip: "192.168.1.138"
   local_ip: "192.168.1.50"
@@ -154,15 +169,13 @@ lidar:
   environment_temp_topic: ""
   temp_query_period_s: 2.0
   core_temp_warn_c: 55.0
-  cloud_stale_warn_s: 5.0
   status_log_period_s: 60.0
-  enable_imu: false
   publish_static_tf: true
   parent_frame: base_link
   # xyz: [0.0, 0.15, 0.15]
   # rpy: [178.0, -13.5, 0.0]
-  xyz: [0.105645, 0.022548, 0.105696]
-  rpy: [179.958, -13.248, 0.944] #-0.513] # run vlcal again.
+  xyz: [0.110256, -0.000704, 0.096389]  # CAD (big hound viewer, 2026-12-22)
+  rpy: [-179.225, -13.488, 0.615]
   # Mid-360 user manual: IMU chip in lidar (point-cloud) coordinates, axes aligned.
   imu_xyz: [0.011, 0.02329, -0.04412]
   imu_rpy: [0.0, 0.0, 0.0]
@@ -170,27 +183,22 @@ lidar:
     enabled: true
     publish_cloud: true
     base_frame: base_link
-    # In-process odom-polyline deskew (nvblox lidar MC forced off when this is on).
+    fast_lio:
+      # Saved lidar maps: loaded at start, saved only with a good GPS fit. Empty = neither.
+      map_dir: /root/colcon_ws/lidar_maps
+    # FAST-LIO deskews with the lidar's own IMU (nvblox lidar MC forced off when this is on).
     deskew:
       enabled: true
-      reference: end
-      motion_frame: odom
-      odom_topic: /ekf/odometry
-      # odom_topic: /visual_slam/tracking/odometry
-      pose_buffer_s: 1.0
-      # Host receive → photon time (ms). Shifts cloud stamp (and deskew window)
-      # backward so scan_end is in the past of /ekf/odometry. Must exceed EKF
-      # odom age (~1 IMU period) or deskew skips with "do not cover scan interval".
+      # Host receive → photon time (ms). Shifts the cloud stamp backward.
       wire_latency_ms: 20.0
       publish_raw_cloud: false
       raw_cloud_topic: /livox/cloud_raw
-      warn_ms: 40.0
 
 # Embree / Vulkan-RT mesh localizer (subscribes to deskewed cloud_topic).
 # After ArUco/TF seed, tracking_backend=micp runs MICP-L (raycast P2L ICP).
 # PF is used for bbox / ~/global_localization. Particles are SE(3).
 mesh_pf:
-  enabled: true
+  enabled: false
   # Low-poly map-frame mesh from decimate_mesh.py (not the raw TSDF PLY).
   map_file: "/root/colcon_ws/maps/Allen_backside_0/hound_tsdf_mesh_pf.obj"
   cloud_topic: /livox/cloud
@@ -269,7 +277,7 @@ launch:
 # enabled is the master switch — nested vesc/ntrip/ll/ekf are ignored when false.
 # ros2 topic pub --once /hound_fcu_control/ekf_reset std_msgs/msg/Empty
 fcu_control:
-  enabled: true
+  enabled: false
   ll_controller: ackermann
   fcu_url: "/dev/ttyACM0:921600"
   gcs_url: "udp://@10.18.249.206:14550"
@@ -325,7 +333,6 @@ fcu_control:
   # Ext-nav (VSLAM/ICP) sticky: Mahalanobis n-sigma on consecutive raw Δ
   # (pos + att). Fail / first lock → retune sticky to EKF, drop that sample.
   ext_nav_sticky_gate_nsigma: 5.0
-  icp_origin_topic: /localization/icp_origin
   ekf_cpu: 2
   ll_cpu: 3
   system_id: 255
@@ -380,6 +387,9 @@ fcu_control:
     cmd_topic: /hound_nav/cmd_ackermann
     erpm_gain: 2500.0
     steering_max: &max_steer_rad 0.362
+    # Servo trim (rad, LL units): wheels sit at -steering_offset when commanded 0. Bag 0830 neutral-stick yaw rate:
+    # -0.40 deg wheel angle (car drifts right) x 0.362/0.335 (LL vs fitted full lock). Claude, 2026-12-22.
+    steering_offset: -0.0076
     wheelbase: &wheelbase 0.552
     cg_height: &cg_height 0.228
     track_width: 0.457
@@ -413,7 +423,7 @@ nvblox:
   # Offline: use_sim_time + remap mapper pubs to /debug/hound_mapping/*
   bag_replay_mode: false
   bag_replay_topic_prefix: debug
-  enabled: true
+  enabled: false
   # Remaining color issues (misaligned / magenta in FOV) may still be camera_info,
   # TF timing, or projective vs LiDAR TSDF surface.
   # Debug: ignore seg; paint TSDF color all-white. Unobserved stays grey
@@ -596,7 +606,7 @@ nvblox:
 # X right, Y up, Z out of the face. Identity = face-up on the floor (Z = map up).
 # Wall, upright, facing +X (map forward): roll=0 pitch=-90 yaw=-90.
 aruco_registration:
-  enabled: true
+  enabled: false
   source: aruco   # aruco (record/lock) | file (replay sidecar, no detector)
   tf_file: ""     # empty → <layer_cake stem>.map_odom.yaml
   camera_name: camera_front
@@ -739,6 +749,8 @@ nav:
 
   # Plant model. Controls are physical (steer rad, wheelspeed m/s); scales = 1.
   Dynamics_config:
+    file: mppi/mppi/Dynamics/SimpleCarDynamicsTCUDA.py
+    class: SimpleCarDynamics
     wheelbase: *wheelbase
     throttle_to_wheelspeed: 1.0
     steering_max: 1.0
@@ -761,6 +773,8 @@ nav:
 
   # Sample steer [rad] and wheelspeed [m/s]; limits from fcu_control.ll anchors.
   Sampling_config:
+    file: mppi/mppi/Sampling/Delta_Sampling.py
+    class: Delta_Sampling
     control_dim: 2
     noise_0: 0.2
     noise_1: 1.0
@@ -771,6 +785,8 @@ nav:
     steer_lim: *max_steer_rad
 
   Cost_config:
+    file: hound_nav/hound_nav/trackingCostCUDA.py
+    class: SimpleCarCost
     pos_w: 1.0
     speed_w: 0.0
     heading_w: 0.1
@@ -828,7 +844,7 @@ nav:
   # lookahead / wp_radius are set above (do not redeclare as lists — YAML last-key wins).
 
 hal_monitor:
-  enabled: true
+  enabled: false
   diagnostics_topic: /SOC_diagnostics
   startup_delay_s: 15.0
   usb_reset_on_start: false
@@ -875,7 +891,7 @@ hal_monitor:
 # Bag dirs are named hound_0, hound_1, ... (next unused index in bagdir).
 # Each start copies the live SSoT.yaml into that bag directory.
 bag_recorder:
-  enabled: true
+  enabled: false
   record_topic: /hal/record
   recording_status_topic: /hal/recording
   bagdir: /root/colcon_ws/bags/
@@ -896,7 +912,7 @@ bag_recorder:
 # Device check: ros2 service call /hound/tts/test std_srvs/srv/Trigger
 # Bool events skip the first (latched) sample so idle state is silent.
 tts:
-  enabled: true
+  enabled: false
   speak_topic: /hound/speak
   test_service: /hound/tts/test
   device: "plughw:CARD=Device,DEV=0"

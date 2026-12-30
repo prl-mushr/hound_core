@@ -13,6 +13,7 @@ Usage:
 """
 
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -94,6 +95,7 @@ def _build_yolo_world_dora_actions(yw: dict) -> list:
         "yolo_world_engine": str(yw.get("yolo_world_engine", "") or ""),
         "profile": bool(yw.get("profile", True)),
         "profile_every": int(yw.get("profile_every", 30)),
+        "timing_log": str(yw.get("timing_log", "") or ""),
     }
 
     cfg_tf = tempfile.NamedTemporaryFile(
@@ -105,10 +107,13 @@ def _build_yolo_world_dora_actions(yw: dict) -> list:
     share = get_package_share_directory("perception_models")
     prefix = get_package_prefix("perception_models")
     lib = os.path.join(prefix, "lib", "perception_models")
-    template = Path(share) / "dora" / "yolo_world_dataflow.yml"
-    text = template.read_text(encoding="utf-8").replace(
-        "__YOLO_PY__", os.path.join(lib, "dora_yolo_world")
-    )
+    src_py = Path("/root/colcon_ws/src/perception_models/scripts/dora_yolo_world")
+    if not src_py.is_file():
+        src_py = Path("/home/hound/colcon_ws/src/perception_models/scripts/dora_yolo_world")
+    yolo_py = str(src_py if src_py.is_file() else Path(lib) / "dora_yolo_world")
+    src_df = src_py.parent.parent / "dora" / "yolo_world_dataflow.yml"
+    template = src_df if src_df.is_file() else Path(share) / "dora" / "yolo_world_dataflow.yml"
+    text = template.read_text(encoding="utf-8").replace("__YOLO_PY__", yolo_py)
     df_tf = tempfile.NamedTemporaryFile(
         mode="w", delete=False, prefix="hound_yolo_df_", suffix=".yml"
     )
@@ -332,7 +337,19 @@ def _cam_node_params(
 
     # Color/depth on unless explicitly disabled on the cam entry.
     enable_color = bool(cam.get("enable_color", True)) or need_color
+    depth_backend = str(
+        cam.get("depth_backend", sc.get("depth_backend", "native"))
+    ).strip().lower()
+    # NN depth publish rate. Hardware depth_fps is later forced to the IR rate.
+    nn_depth_hz = float(cam.get("depth_publish_fps", sc.get("depth_publish_fps", 10.0)))
     enable_depth = bool(cam.get("enable_depth", True if not enable_vslam else sc.get("enable_depth", True)))
+    if depth_backend in ("ess", "ffs"):
+        if not enable_vslam and infra_fps < 30:
+            infra_fps = 30
+        if infra_fps <= 0:
+            infra_fps = 30
+        enable_infra = infra_fps > 0
+        enable_depth = True
     if need_depth:
         enable_depth = True
     align_depth = bool(cam.get("align_depth", sc.get("align_depth", False)))
@@ -385,6 +402,8 @@ def _cam_node_params(
             cam.get("color_publish_fps", sc.get("color_publish_fps", 10.0))
         ),
         "enable_depth": enable_depth,
+        "depth_backend": depth_backend,
+        "nn_depth_hz": nn_depth_hz,
         "align_depth": align_depth,
         "depth_width": depth_w,
         "depth_height": depth_h,
@@ -448,30 +467,18 @@ def _cam_node_params(
 
 
 def _build_stereo_composite_node_from_params(
-    sc: dict,
     params: dict,
     *,
     node_name: str,
 ) -> Node:
     backend = str(params.get("camera_backend", "realsense"))
-    arch = str(sc.get("architecture", "modular")).strip().lower()
-    if backend == "dataset" and arch != "modular":
-        print(
-            "[hound_core] dataset backend requires architecture=modular; forcing modular"
-        )
-        arch = "modular"
-    exe = (
-        "stereo_composite_modular_node"
-        if arch == "modular"
-        else "stereo_composite_node"
-    )
     ir = (
         f"{params['infra_width']}x{params['infra_height']}@{params['infra_fps']}"
         if int(params["infra_fps"]) > 0
         else "off"
     )
     print(
-        f"[hound_core] stereo_composite ENABLED ({arch}): name={node_name} "
+        f"[hound_core] stereo_composite ENABLED: name={node_name} "
         f"cam={params['camera_name']} backend={backend} "
         f"serial={params['serial_number']} "
         f"vslam={params['enable_vslam']} "
@@ -481,12 +488,14 @@ def _build_stereo_composite_node_from_params(
         f"color_sync={params.get('color_sync_role', 'standalone')} "
         f"depth={params['enable_depth']}@{params['depth_fps']}Hz "
         f"pub={params['depth_publish_fps']}Hz "
+        f"depth_backend={params.get('depth_backend', 'native')} "
+        f"nn_depth_hz={params.get('nn_depth_hz', 0)} "
         f"align_depth={params['align_depth']} "
-        f"odom={params['odom_topic']} exe={exe}"
+        f"odom={params['odom_topic']}"
     )
     return Node(
         package="composite_sensing",
-        executable=exe,
+        executable="stereo_composite_modular_node",
         name=node_name,
         output="screen",
         parameters=[params],
@@ -564,7 +573,7 @@ def _build_stereo_composite_node(
     params = _cam_node_params(
         sc, cam, need_color=need_color, need_depth=need_depth, camera_backend=camera_backend
     )
-    return _build_stereo_composite_node_from_params(sc, params, node_name=node_name)
+    return _build_stereo_composite_node_from_params(params, node_name=node_name)
 
 
 def _build_stereo_composite_actions(
@@ -634,7 +643,7 @@ def _build_stereo_composite_actions(
         safe = camera_name.replace("/", "_")
         actions.append(
             _build_stereo_composite_node_from_params(
-                sc, params, node_name=f"stereo_composite_{safe}"
+                params, node_name=f"stereo_composite_{safe}"
             )
         )
         tf = _camera_extrinsic_tf(
@@ -645,6 +654,76 @@ def _build_stereo_composite_actions(
         )
         if tf is not None:
             actions.append(tf)
+
+    depth_backend = str(sc.get("depth_backend", "native")).strip().lower()
+    if depth_backend in ("ess", "ffs"):
+        launched = []
+        for key, cam in cams:
+            camera_name = str(cam.get("camera_name") or cam.get("name") or key).strip()
+            if not str(cam.get("serial_number") or cam.get("serial") or "").strip():
+                continue
+            launched.append((camera_name, cam))
+        if launched:
+            actions.append(
+                Node(
+                    package="composite_sensing",
+                    executable="ess_depth_node",
+                    name="ess_depth",
+                    output="screen",
+                    parameters=[{
+                        "camera_names": [name for name, _cam in launched],
+                        "depth_backend": depth_backend,
+                        "engine_path": str(
+                            sc.get("ffs_engine", "") if depth_backend == "ffs"
+                            else sc.get("ess_engine", "")
+                        ),
+                        "plugin_path": str(sc.get("ess_plugin", "")),
+                        "conf_threshold": float(sc.get("ess_conf_threshold", 0.35)),
+                        "max_disparity_px": float(
+                            sc.get("ffs_max_disparity_px", 192.0) if depth_backend == "ffs"
+                            else sc.get("ess_max_disparity_px", 10000.0)
+                        ),
+                    }],
+                )
+            )
+            for camera_name, cam in launched:
+                align = bool(cam.get("align_depth", sc.get("align_depth", False)))
+                if align:
+                    depth_topic = f"/{camera_name}/aligned_depth_to_color/image_raw"
+                    info_topic = f"/{camera_name}/aligned_depth_to_color/camera_info"
+                else:
+                    depth_topic = f"/{camera_name}/depth/image_rect_raw"
+                    info_topic = f"/{camera_name}/depth/camera_info"
+                actions.append(
+                    Node(
+                        package="composite_sensing",
+                        executable="depth_cloud_node",
+                        name=f"depth_cloud_{camera_name}",
+                        output="screen",
+                        parameters=[{
+                            "depth_topic": depth_topic,
+                            "info_topic": info_topic,
+                            "cloud_topic": f"/{camera_name}/depth/points",
+                            "color_topic": f"/{camera_name}/color/image_raw",
+                            "color_info_topic": f"/{camera_name}/color/camera_info",
+                        }],
+                    )
+                )
+                actions.append(
+                    Node(
+                        package="composite_sensing",
+                        executable="depth_cloud_node",
+                        name=f"nn_depth_cloud_{camera_name}",
+                        output="screen",
+                        parameters=[{
+                            "depth_topic": f"/{camera_name}/nn_depth/image_rect_raw",
+                            "info_topic": f"/{camera_name}/nn_depth/camera_info",
+                            "cloud_topic": f"/{camera_name}/nn_depth/points",
+                            "color_topic": f"/{camera_name}/color/image_raw",
+                            "color_info_topic": f"/{camera_name}/color/camera_info",
+                        }],
+                    )
+                )
 
     print(
         f"[hound_core] multicam: "
@@ -698,7 +777,7 @@ def _build_vesc_actions(vesc: dict) -> list:
 
 
 def _build_fcu_control_node(
-    fc: dict, vesc: dict | None = None, nav_cmd_topic: str | None = None
+    fc: dict, vesc: dict | None = None, nav_cmd_topic: str | None = None, *, lidar_on: bool = True
 ) -> Node:
     """In-process MAVLink router + EKF + pluggable LL (+ optional VESC / NTRIP)."""
     origin = fc.get("ext_nav_origin") or {}
@@ -753,9 +832,6 @@ def _build_fcu_control_node(
         "ext_nav_sticky_gate_nsigma": float(
             fc.get("ext_nav_sticky_gate_nsigma", 5.0)
         ),
-        "icp_origin_topic": str(
-            fc.get("icp_origin_topic", "/localization/icp_origin")
-        ),
         "ekf_cpu": int(fc.get("ekf_cpu", 2)),
         "ll_cpu": int(fc.get("ll_cpu", 3)),
         "system_id": int(fc.get("system_id", 255)),
@@ -795,7 +871,13 @@ def _build_fcu_control_node(
     params["ll.cmd_topic"] = str(
         nav_cmd_topic or ll_cfg.get("cmd_topic") or "/hound_nav/cmd_ackermann"
     )
-    print(f"[hound_core] fcu_control ll_controller={ll_controller}")
+    if ll_controller == "ackermann":
+        # The controller holds the car in auto without a healthy lidar. 0 = do not ask: no lidar in this launch.
+        params["ll.lidar_timeout_s"] = float(ll_cfg.get("lidar_timeout_s", 1.0)) if lidar_on else 0.0
+    print(
+        f"[hound_core] fcu_control ll_controller={ll_controller} "
+        f"lidar_timeout_s={params.get('ll.lidar_timeout_s', '(n/a)')}"
+    )
     return Node(
         package="composite_sensing",
         executable="hound_fcu_control_modular_node",
@@ -954,7 +1036,7 @@ def generate_launch_description():
 
     fcu_acts = []
     if fcu_control_enabled:
-        fcu_acts = [_build_fcu_control_node(fcu, vesc, nav.get("cmd_topic"))]
+        fcu_acts = [_build_fcu_control_node(fcu, vesc, nav.get("cmd_topic"), lidar_on=lidar_enabled)]
         print("[hound_core] fcu_control ENABLED (mavlink+ekf+ll in-process)")
         if vesc_enabled:
             print(
@@ -978,7 +1060,7 @@ def generate_launch_description():
                     f"[hound_core] lidar.backend={str(lidar.get('backend')).lower()!r}: "
                     "forcing lidar_mesh_composite"
                 )
-            lidar_acts = [build_lidar_mesh_composite_node(lidar)]
+            lidar_acts = [build_lidar_mesh_composite_node(lidar, fuse_gps=bool(fcu.get("fuse_gps", False)))]
         else:
             backend = str(lidar.get("backend", "unitree")).lower()
             if backend == "unitree":
@@ -1093,4 +1175,15 @@ def generate_launch_description():
         ("nav", nav_acts),
         ("viz", viz_acts),
     ]
+    # Dependency checks above still see the full SSoT. HOUND_ONLY drops every
+    # other stage so hound_interface can restart one process group.
+    only = os.environ.get("HOUND_ONLY", "").strip()
+    if only == "hal_monitor":
+        only = "hal"
+    if only:
+        known = [name for name, _ in stages]
+        if only not in known:
+            print(f"[hound_core] HOUND_ONLY={only!r} is not a stage {known}")
+        print(f"[hound_core] HOUND_ONLY={only}: other stages not started")
+        stages = [(name, acts if name == only else []) for name, acts in stages]
     return LaunchDescription(_schedule_stages(stages, stage_delay_s))
