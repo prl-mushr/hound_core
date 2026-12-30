@@ -1,0 +1,67 @@
+# Mask readout sidecar v1 for prompts_mask64_v5.tsv: one output bit per line, bit k = line k (comments excluded).
+# name<TAB>source prompt (as in the prompts file)<TAB>region
+#   floor   the floor voxel: what the cell's surface is
+#   column  anything in the cell's column (z window): an object of this kind is in the cell
+#   above   only above the floor (+ mask_above_margin_m): what the robot would be under. The planner decides.
+# Dropped (off in YOLOE and not supplied by the prior): mud, sand, sky, push button, traffic light, cart.
+# Kept although off in YOLOE (threshold 1.0), for the prior: curb, curb_ramp, ramp, elevator_door.
+road	paved road	floor
+sidewalk	paved walkway	floor
+crosswalk	zebra crossing	floor
+curb	kerb	floor
+curb_ramp	curb ramp	floor
+ramp	access ramp	floor
+gravel	crushed stone	floor
+dirt	dirt trail	floor
+mulch	mulch bed	floor
+grass	grass	floor
+tall_grass	long grass	floor
+water	water	floor
+floor	tiled floor	floor
+carpet	area rug	floor
+stairs	steps	floor
+escalator	moving staircase	floor
+wall	wall	column
+ceiling	ceiling	above
+window	large window	column
+fence	chain-link fence	column
+railing	metal railing	column
+column	concrete pillar	column
+door	double door	column
+glass_door	glass doors	column
+elevator_door	elevator	column
+gate	fence gate	column
+door_handle	door handle	column
+tree	trees	column
+tree_trunk	slender trunk	column
+bush	green bush	column
+potted_plant	potted plant	column
+log	log	column
+rock	large rock	column
+person	person	column
+bicycle	bicycle	column
+scooter	scooter	column
+car	car	column
+truck	truck	column
+bus	bus	column
+dog	dog	column
+pole	light pole	column
+street_light	street lamp	column
+traffic_sign	traffic sign	column
+sign_board	signboard	column
+traffic_cone	traffic cone	column
+bollard	bollard	column
+bench	park bench	column
+trash_can	garbage bin	column
+bike_rack	row of metal hoops	column
+chair	chair	column
+table	coffee table	column
+couch	couch	column
+shelf	shelving unit	column
+cabinet	storage cabinet	column
+counter	reception desk	column
+box	storage box	column
+whiteboard	whiteboard	column
+light_switch	light switch	column
+stairs_underside	steps	above
+canopy	trees	above

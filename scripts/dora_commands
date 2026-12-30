@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""dora node: passes what `hound_dora send` sends on to the graph. Input: tick."""
+import json
+import os
+import socket
+
+from dora import Node
+from perception_models.dora_io import encode
+
+SOCKET = "/tmp/hound_dora.sock"  # as in hound_dora
+
+if __name__ == "__main__":
+    node = Node()
+    if os.path.exists(SOCKET):  # from a run that was killed
+        os.unlink(SOCKET)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(SOCKET)
+    s.setblocking(False)
+    for ev in node:
+        if ev["type"] == "STOP":
+            break
+        while True:
+            try:
+                output, kind, body = json.loads(s.recv(65536))
+            except BlockingIOError:
+                break
+            except ValueError as e:
+                print(f"[commands] ignored: {e}", flush=True)
+                continue
+            print(f"[commands] {output} {body}", flush=True)
+            node.send_output(output, encode(kind, body))
+    os.unlink(SOCKET)

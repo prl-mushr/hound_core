@@ -37,7 +37,41 @@ colcon build --packages-select composite_sensing --symlink-install
 source /root/colcon_ws/install/setup.bash
 ```
 
-## Live robot
+## Live robot (dora, no ROS)
+
+One command starts everything that is enabled in `config/SSoT.yaml`. In the container:
+
+```bash
+hound_dora start --check    # only check: devices, lidar, files, settings
+hound_dora start            # start; Ctrl-C ends all of it
+hound_dora start --ros      # also sends the outputs as ROS topics, for RViz
+```
+
+A full run needs these blocks on: `lidar`, `stereo_composite`, `fcu_control`, `mesh_pf`, `nvblox`, `yoloe`, `nav`.
+Not in the dora graph yet: HAL monitor, bag recorder, ArUco, TTS, operator page. The check names the ones that are enabled.
+
+**The car drives by itself** as soon as all of this is true: `nav.mission_manager` has `load_on_start` and
+`publish_goals` on, the particle filter has found the robot, the autopilot is armed in GUIDED, RC channel 5 is above
+1800, and the throttle stick is pushed. The stick sets the speed cap: at trim the car stands. Switch channel 5 back to stop it.
+
+From a second shell:
+
+```bash
+hound_dora send goal 5 0            # x y [yaw] in odom; add "map" for the map frame
+hound_dora send cancel              # drop the goal or mission: the car stops
+hound_dora send mission             # the mission file again, from its first waypoint
+hound_dora send experiment_start    # ekf_reset, map_clear, then the particle filter searches the whole map
+hound_dora send ekf_reset           # also ends the hold after a lost EKF
+```
+
+The log and the generated graph go to `/root/colcon_ws/log/hound_dora/<time>/` (`run.log`). The folder holds the NTRIP
+login: do not share it. To see why the car does not drive: `grep -a "hold\|hound_manager" run.log`.
+
+`nav.replan`: `path_end` (default) plans again at the end of the path; `period` plans at `planner_hz`.
+
+Without the robot: `hound_dora start --play RECORDING` (FCU, VESC and NTRIP links stay closed).
+
+## Live robot (ROS launch, old)
 
 ```bash
 ros2 launch hound_core hound_core.launch.py

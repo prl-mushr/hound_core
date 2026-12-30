@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Start the robot in one dora graph, without ROS. What runs, and with which settings, stands in config/SSoT.yaml.
+
+  hound_dora start                 check everything, then start what is enabled; Ctrl-C ends it
+  hound_dora start --check         only check, and write the graph
+  hound_dora start --ros           also send every output as a ROS topic, for RViz (temporary)
+  hound_dora start --record DIR    also record the raw sensor data (about 80 GB an hour)
+  hound_dora start --play REC      a recording instead of the sensors; the FCU, VESC and NTRIP links stay closed
+
+  hound_dora send goal X Y [YAW] [map]   drive to this place (m, rad) in odom, or in the map
+  hound_dora send cancel                 drop the goal or mission: the car stops
+  hound_dora send mission                start the mission file again, from its first waypoint
+  hound_dora send experiment_start       ekf_reset, then map_clear, then the particle filter searches the whole map
+  hound_dora send ekf_reset | map_clear | find_pose | save_map | tune NOTES
+
+In the container, with config/bashrc_common sourced.
+"""
+import argparse
+import importlib.util
+import json
+import math
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+CORE = Path(__file__).resolve().parent.parent
+SRC = CORE.parent
+SOCKET = "/tmp/hound_dora.sock"
+NOT_IN_DORA = ("aruco_registration", "viz", "hal_monitor", "bag_recorder", "tts", "segmentation", "yolo_world")
+SENSORS = {"stereo_composite_modular_node": "camera", "ess_depth_node": "nn_depth"}
+ROBOT_NODES = {"stereo_composite_modular_node", "lidar_mesh_composite_node", "hound_fcu_control_modular_node", "mapping_node",
+               "hound_mapping_dora", "mesh_pf_node", "mesh_pf_dora", "dora"}
+
+
+def builders():
+    """The old launch's functions that turn the SSoT into node parameters. Its Node becomes a dict that we read."""
+    # shortcut: tied to launch/*.py, move the functions here when the ROS launch goes.
+    import launch_ros.actions
+    launch_ros.actions.Node = dict
+    sys.path.insert(0, str(CORE / "launch"))
+    spec = importlib.util.spec_from_file_location("hound_core_launch", CORE / "launch" / "hound_core.launch.py")
+    core = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(core)
+    import hound_launch_common
+    return core, hound_launch_common
+
+
+def on(block):
+    return bool((block or {}).get("enabled", False))
+
+
+def config(ssot, mapping_exe):
+    """The SSoT as dataflow.py's configuration."""
+    core, common = builders()
+    sc, lidar, fcu, pf, mapping, nav, yoloe = (dict(ssot.get(k) or {}) for k in (
+        "stereo_composite", "lidar", "fcu_control", "mesh_pf", "nvblox", "nav", "yoloe"))
+    nodes, mounts = {}, {}
+    if on(sc):
+        need_depth = on(mapping) and bool(mapping.get("use_depth", not mapping.get("use_lidar", False)))
+        for a in core._build_stereo_composite_actions(sc, need_color=True, need_depth=need_depth):
+            if a.get("executable") in SENSORS:
+                kind, params = SENSORS[a["executable"]], a["parameters"][0]
+                nodes[params["camera_name"] if kind == "camera" else kind] = {"kind": kind, "name": a["name"], "params": params}
+        for key, cam in core._iter_ssot_cameras(sc):
+            name = str(cam.get("camera_name") or cam.get("name") or key)
+            if name in nodes and (cam.get("xyz") or cam.get("rpy")):
+                mounts[cam.get("link_frame") or f"{name}_link"] = {
+                    "parent": cam.get("parent_frame") or sc.get("parent_frame") or sc.get("base_frame", "base_link"),
+                    "xyz": cam.get("xyz") or [0.0] * 3, "rpy": cam.get("rpy") or [0.0] * 3}
+    if on(lidar):
+        if not common.lidar_uses_composite(lidar):
+            raise ValueError("lidar: only the composite_sensing driver runs in dora")
+        a = common.build_lidar_mesh_composite_node(lidar, fuse_gps=bool(fcu.get("fuse_gps", False)))
+        nodes["lidar"] = {"kind": "lidar", "params": a["parameters"][0]}
+    if on(fcu):
+        a = core._build_fcu_control_node(fcu, fcu.get("vesc") or {}, None, lidar_on=on(lidar))
+        nodes["fcu"] = {"kind": "fcu", "params": a["parameters"][0]}
+    if on(pf):
+        # No ArUco node in dora: the filter searches init_bb by itself instead of waiting for a marker.
+        params = common.build_mesh_pf_node(pf, lidar)["parameters"][0] | {
+            "init_from_tf": False, "wait_for_aruco_hunt": False, "global_init_on_start": True}
+        nodes["mesh_pf"] = {"kind": "mesh_pf", "params": params}
+    if on(mapping):
+        params = common.build_hound_mapping_node(mapping, sc, ssot.get("segmentation") or {}, lidar)["parameters"][0]
+        if on(yoloe):
+            params |= {"use_mask_maps": True, "dyn.enabled": True, "mask_readout_file": str(CORE / "config" / yoloe["mask_readout_file"])}
+        nodes["mapping"] = {"kind": "mapping", "path": str(mapping_exe), "params": params}
+    if on(yoloe):
+        prompts = CORE / "config" / yoloe["prompts_file"]
+        nodes["yoloe"] = {"kind": "yoloe", "path": str(SRC / "perception_models" / "scripts" / "dora_yoloe"), "params": {
+            "prompts": [line.split("\t")[0] for line in prompts.read_text().splitlines() if line.strip()],
+            "inst_conf_by_prompt": str(prompts), "inst_conf": float(yoloe["inst_conf"]), "soft_k": 64,
+            "yoloe_weights": yoloe["weights"], "yoloe_trt_encoder": yoloe["encoder"], "yoloe_soft_decoder": yoloe["decoder"],
+            "instance_word_prompts": yoloe["tracked"], "outputs": ["mask_bits"]}}
+    if on(nav):
+        nodes["nav"] = {"kind": "nav", "path": str(SRC / "hound_nav"), "params": nav}
+    nodes["commands"] = {"kind": "commands", "path": str(CORE / "scripts" / "dora_commands")}
+    return {"nodes": nodes, "mounts": mounts}
+
+
+def play_only(cfg, recording):
+    """Recorded sensors: nothing may reach the hardware, the network or the saved maps."""
+    if "fcu" in cfg["nodes"]:
+        cfg["nodes"]["fcu"]["params"] |= {"vesc_enabled": False, "ntrip_enabled": False, "gcs_url": ""}
+    if "lidar" in cfg["nodes"]:
+        cfg["nodes"]["lidar"]["params"]["fast_lio.map_dir"] = ""
+    cfg["play"] = {"path": str(Path(recording).resolve()), "delay_s": 30}  # YOLOE loads for 20 s
+
+
+def running():
+    """Robot nodes that run already, from the ROS launch or an earlier start."""
+    found = []
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            name = Path(p.read_bytes().split(b"\0")[0].decode(errors="replace")).name
+        except OSError:
+            continue  # it ended meanwhile
+        if name in ROBOT_NODES:
+            found.append(f"{name} (pid {p.parent.name})")
+    return found
+
+
+def problems(ssot, cfg):
+    """What would make the start fail or the car stand still, one line each."""
+    out, nodes, live = [], cfg["nodes"], "play" not in cfg
+
+    def param(node, key):
+        return (nodes[node]["params"].get(key) or "") if node in nodes else ""
+
+    def need(path, what):
+        if path and not Path(path).exists():
+            out.append(f"{what}: {path} does not exist")
+
+    kinds = {n["kind"] for n in nodes.values()}
+    if not kinds & {"camera", "lidar", "fcu"}:
+        out.append("no sensor is enabled in the SSoT")
+    if "nav" in kinds and not {"fcu", "mapping"} <= kinds:
+        out.append("nav needs fcu_control and nvblox (the mapper) enabled")
+    if "mesh_pf" in kinds and not {"fcu", "lidar"} <= kinds:
+        out.append("mesh_pf needs lidar and fcu_control enabled")
+    if "yoloe" in kinds and sum(n["kind"] == "camera" for n in nodes.values()) != 3:
+        out.append("yoloe: its engine is built for exactly 3 cameras")
+    if "mesh_pf" in nodes:
+        mesh = Path(param("mesh_pf", "map_file") or "(not set)")
+        need(mesh, "mesh_pf.map_file")
+        need(mesh.with_suffix(".traversable"), "the particle filter's map (ros2 run composite_sensing make_traversable MAP)")
+    for key in ("lethal_map_path", "prior_layer_cake_path", "mask_readout_file"):
+        need(param("mapping", key), f"nvblox.{key}")
+    if "yoloe" in nodes:
+        for key in ("yoloe_weights", "yoloe_trt_encoder", "yoloe_soft_decoder"):
+            need(param("yoloe", key), key)
+        if len(param("yoloe", "prompts")) != 64:
+            out.append(f"yoloe.prompts_file has {len(param('yoloe', 'prompts'))} prompts, the engine needs 64")
+    if "nav" in nodes:
+        need(f"{nodes['nav']['path']}/hound_nav/noros/manager.py", "hound_nav's nodes without ROS")
+        mission = nodes["nav"]["params"].get("mission_manager") or {}
+        file = str(mission.get("mission_file") or "")
+        if str(mission.get("mode")).lower() != "gps" and mission.get("load_on_start") and mission.get("publish_goals"):
+            if not Path(file).is_file():
+                out.append(f"nav.mission_manager.mission_file: {file or '(not set)'} does not exist")
+            elif yaml.safe_load(Path(file).read_text()).get("frame_id", "map") != "odom" and "mesh_pf" not in nodes:
+                out.append("the mission file is in the map frame: enable mesh_pf, or the car gets no goal")
+    if live:
+        out += [f"already running: {r}" for r in running()]
+        for node, key in (("fcu", "fcu_url"), ("fcu", "vesc_port")):
+            device = param(node, key).split(":")[0]
+            if device.startswith("/dev/") and (key != "vesc_port" or param("fcu", "vesc_enabled")):
+                need(device, f"{key} (is the battery on?)")
+        ip = param("lidar", "lidar_ip")
+        if ip and subprocess.run(["ping", "-c1", "-W1", ip], stdout=subprocess.DEVNULL).returncode:
+            out.append(f"the lidar at {ip} does not answer")
+    else:
+        need(cfg["play"]["path"], "the recording")
+    if "record" in cfg:
+        if Path(cfg["record"]).exists():
+            out.append(f"--record {cfg['record']} exists already")
+        free = shutil.disk_usage(Path(cfg["record"]).parent if Path(cfg["record"]).parent.is_dir() else "/").free / 1e9
+        if free < 40:
+            out.append(f"only {free:.0f} GB free for the recording, half an hour needs 40")
+    return out
+
+
+def start(args):
+    try:
+        from ament_index_python.packages import get_package_prefix
+        lib = Path(get_package_prefix("composite_sensing")) / "lib" / "composite_sensing"
+        mapping_exe = Path(get_package_prefix("hound_mapping")) / "lib" / "hound_mapping" / "hound_mapping_dora"
+    except (ImportError, LookupError) as e:
+        sys.exit(f"{e}\nSource {CORE}/config/bashrc_common first.")
+    for exe in (lib / "dora_ros_bridge", lib / "mesh_pf_dora", mapping_exe):
+        if not exe.is_file():
+            sys.exit(f"{exe} is missing: build composite_sensing with -DHOUND_DORA_ROOT and -DHOUND_ARROW_DIR (its dora/README.md)")
+    sys.path.insert(0, str(lib))
+    import dataflow
+
+    _, common = builders()
+    file = common.find_ssot()
+    ssot = yaml.safe_load(Path(file).read_text())
+    cfg = config(ssot, mapping_exe) | {"bridge": args.ros}
+    if args.play:
+        play_only(cfg, args.play)
+    if args.record:
+        cfg["record"] = str(Path(args.record).resolve())
+
+    print(f"\nSettings: {file}\nStarts:   {', '.join(cfg['nodes'])}")
+    if missing := [k for k in NOT_IN_DORA if on(ssot.get(k))]:
+        print(f"Enabled in the SSoT but not part of the dora graph, so NOT started: {', '.join(missing)}")
+    bad = problems(ssot, cfg)
+    for b in bad:
+        print(f"PROBLEM   {b}")
+    if bad and not args.check:
+        sys.exit("Not started.")
+
+    out = Path(os.environ.get("ROS_WORKSPACE", SRC.parent)) / "log" / "hound_dora" / time.strftime("%Y%m%d_%H%M%S")
+    out.mkdir(parents=True, mode=0o700)  # the FCU node's file holds the NTRIP login
+    flow = dataflow.build(cfg, out, lib)
+    (out / "dataflow.yml").write_text(yaml.safe_dump(flow, sort_keys=False))
+    if "yoloe" in cfg["nodes"]:  # ultralytics looks for its text encoder in the working directory
+        for f in Path(ssot["yoloe"]["text_encoder_dir"]).glob("mobileclip*.ts"):
+            (out / f.name).symlink_to(f)
+    print(f"Graph:    {out}/dataflow.yml")
+    if args.check:
+        sys.exit(bool(bad))
+
+    print("Log:      run.log beside it\n", flush=True)
+    env = os.environ | {"PYTHONUNBUFFERED": "1", "HF_HUB_OFFLINE": "1"}
+    dora = subprocess.Popen(["dora", "run", "dataflow.yml"], cwd=out, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    signal.signal(signal.SIGINT, lambda *_: None)  # Ctrl-C reaches dora too: it ends the nodes, we wait for it
+    signal.signal(signal.SIGTERM, lambda *_: dora.send_signal(signal.SIGINT))
+    with open(out / "run.log", "wb") as log:
+        for line in dora.stdout:
+            log.write(line)
+            log.flush()
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+    sys.exit(dora.wait())
+
+
+def message(words):
+    """The dora messages of one operator command: [(seconds to wait before it, output, type, body)]."""
+    name, *args = words
+    empty = {"ekf_reset": "ekf_reset", "map_clear": "map_clear", "find_pose": "global_localization", "save_map": "save_layer_cake"}
+    if name == "goal":
+        frame = "odom"
+        if args and args[-1] in ("odom", "map"):
+            frame = args.pop()
+        pose = [float(a) for a in args]
+        if len(pose) not in (2, 3) or not all(map(math.isfinite, pose)):
+            raise ValueError("goal needs X Y [YAW] [map]")
+        return [(0, "goal", "goal", {"action": "goal", "pose": pose, "frame": frame})]
+    if name == "tune":
+        if len(args) != 1:
+            raise ValueError("tune needs its notes in one word, for example MFT200L8CDE")
+        return [(0, "play_tune", "text", {"text": args[0]})]
+    if args:
+        raise ValueError(f"{name} takes no values")
+    if name in ("cancel", "mission"):
+        return [(0, "goal", "goal", {"action": name})]
+    if name in empty:
+        return [(0, empty[name], "empty", {})]
+    if name == "experiment_start":
+        return [(0, "ekf_reset", "empty", {}), (2, "map_clear", "empty", {}), (1, "global_localization", "empty", {})]
+    raise ValueError(f"unknown command {name!r}")
+
+
+def send(args):
+    try:
+        messages = message(args.command)
+    except ValueError as e:
+        sys.exit(f"{e}\n{__doc__}")
+    if args.command[0] == "save_map":
+        file = yaml.safe_load(Path(os.environ.get("HOUND_SSOT") or CORE / "config" / "SSoT.yaml").read_text())["nvblox"]["layer_cake_path"]
+        if Path(file).exists():
+            sys.exit(f"{file} exists, and saving would replace it. Move it, or change nvblox.layer_cake_path and start again.")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    for wait, output, kind, body in messages:
+        time.sleep(wait)
+        try:
+            s.sendto(json.dumps([output, kind, body]).encode(), SOCKET)
+        except OSError:
+            sys.exit("hound_dora does not run.")
+        print(f"sent {output} {body or ''}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    p = sub.add_parser("start")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("--ros", action="store_true")
+    p.add_argument("--record", metavar="DIR")
+    p.add_argument("--play", metavar="REC")
+    p.set_defaults(run=start)
+    p = sub.add_parser("send")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    p.set_defaults(run=lambda a: send(a) if a.command else sys.exit(__doc__))
+    a = ap.parse_args()
+    a.run(a)

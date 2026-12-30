@@ -1,0 +1,64 @@
+paved road	0.01205690
+paved walkway	0.67820069
+zebra crossing	0.18271434
+kerb	1.00000000
+curb ramp	1.00000000
+access ramp	1.00000000
+crushed stone	0.36472126
+dirt trail	0.02977316
+muddy path	1.00000000
+sandy ground	1.00000000
+mulch bed	0.10594387
+grass	0.01293349
+long grass	0.01384083
+water	0.21051903
+tiled floor	0.03254133
+area rug	0.34142253
+steps	0.00813533
+moving staircase	0.31009612
+wall	0.09118032
+ceiling	0.05722414
+large window	0.13301038
+chain-link fence	0.08421376
+metal railing	0.03397155
+concrete pillar	0.35530950
+double door	0.00555171
+glass doors	0.07752403
+elevator	1.00000000
+fence gate	0.41362553
+door handle	0.27613995
+push button	1.00000000
+trees	0.00961169
+slender trunk	0.23646290
+green bush	0.01993080
+potted plant	0.52633602
+log	0.01777778
+large rock	0.03543253
+clouds	0.00555171
+person	0.46026913
+bicycle	0.10089965
+scooter	0.23646290
+car	0.19986159
+truck	0.20338331
+bus	0.62751250
+dog	0.69118032
+light pole	0.00615148
+street lamp	0.00615148
+traffic sign	0.10089965
+signboard	0.00961169
+traffic light	1.00000000
+traffic cone	0.10089965
+bollard	0.02339100
+park bench	0.04319877
+garbage bin	0.01293349
+row of metal hoops	0.42889658
+chair	0.24804306
+coffee table	0.03844675
+couch	0.69771626
+shelving unit	0.19291042
+storage cabinet	0.17937716
+reception desk	0.42377547
+storage box	0.38878893
+trolley	1.00000000
+whiteboard	0.04158401
+light switch	0.38878893

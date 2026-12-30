@@ -441,7 +441,7 @@ nvblox:
     depth_template: /{name}/depth/image_raw
     depth_info_template: /{name}/depth/camera_info
     camera_front:
-      use_depth: true
+      use_depth: false
       use_color: false
       roi: # fraction of image; 0 = no crop
         left: 0.05
@@ -479,7 +479,7 @@ nvblox:
         sphere_tracing_ray_subsampling_factor: 1
         sphere_tracing_measurement_weight: 0.8
     camera_right:
-      use_depth: true
+      use_depth: false
       use_color: false
       roi:
         left: 0.05
@@ -508,7 +508,7 @@ nvblox:
       min_valid_range_m: 0.3
       use_lidar_motion_compensation: false
       projective_integration_parameters:
-        depth_integrator_max_integration_distance_m: 15.0
+        depth_integrator_max_integration_distance_m: 12.0
         truncation_distance_vox: 5.0
         max_weight: 1.0
         # constant | constant_dropoff | inverse_square |
@@ -1016,3 +1016,17 @@ yolo_world:
   profile: false
   profile_every: 30
   replay_mode: false
+
+# YOLOE, only in the dora graph (scripts/hound_dora): one 64-bit mask per pixel, one bit per prompt. With it on, the mapper
+# keeps the bits in its voxels and tracks people and vehicles.
+yoloe:
+  enabled: false
+  prompts_file: yoloe_prompts.tsv      # in this folder. prompt<TAB>score threshold; line k = bit k, so keep the order
+  mask_readout_file: mask_readout.tsv  # in this folder. How the mapper turns the bits into its map layers
+  inst_conf: 0.1
+  tracked: ["person", "bicycle", "car", "truck"]
+  weights: /root/colcon_ws/src/reverse_lexical_grounding/data/weights/yoloe-26l-seg.pt
+  text_encoder_dir: /root/colcon_ws/src/reverse_lexical_grounding/data/weights
+  # Built for 3 cameras and 64 prompts (scripts/build_yoloe_soft_engines.sh, on branch dora of perception_models).
+  encoder: /root/colcon_ws/src/perception_models/data/bench26n/yoloe26l_top8inst_b3_encoder_fp16.engine
+  decoder: /root/colcon_ws/src/perception_models/data/bench26n/yoloe26l_top8inst_b3_decoder_k64_fp16.engine
