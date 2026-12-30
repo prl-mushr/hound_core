@@ -111,7 +111,7 @@ Per-source fusion delays (ms) for state recall at `IMUmsec - delay`. Tune indepe
 |-----|------------|
 | `gps_pos` / `gps_vel` | GPS fusion |
 | `vslam_pos` / `vslam_vel` / `vslam_yaw` | Ext-nav slot 0 (VSLAM) |
-| `icp_pos` / `icp_vel` / `icp_yaw` | Ext-nav slot 1 (reserved; ICP is align-only today) |
+| (none for FAST-LIO) | With a lidar the EKF takes its pose from `lio_odom_topic`, delay from the message stamp, and only body velocity from cuVSLAM. Without a lidar in the launch it takes the cuVSLAM pose |
 | `baro` / `mag` | Baro height / magnetometer |
 
 ### EKF measurement noise (`fcu_control`)

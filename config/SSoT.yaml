@@ -323,10 +323,6 @@ fcu_control:
     vslam_pos: 20 # 16 ms for image + 4 ms for vslam
     vslam_vel: 20
     vslam_yaw: 20
-    # Reserved until ICP is fused as an ext-nav source (align-only today).
-    icp_pos: 80
-    icp_vel: 80
-    icp_yaw: 80
     baro: 50
     mag: 25
   ext_nav_align: gps_compass

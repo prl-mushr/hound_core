@@ -37,9 +37,6 @@ fcu_control:
     vslam_pos: 100
     vslam_vel: 100
     vslam_yaw: 100
-    icp_pos: 80
-    icp_vel: 80
-    icp_yaw: 80
     baro: 50
     mag: 25
   ext_nav_align: gps_compass

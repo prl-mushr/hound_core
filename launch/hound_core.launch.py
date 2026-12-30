@@ -804,6 +804,8 @@ def _build_fcu_control_node(
         "vision_odom_topic": str(
             fc.get("vision_odom_topic", "/visual_slam/tracking/odometry")
         ),
+        # The EKF's pose. "" = no lidar in this launch: the pose comes from cuVSLAM.
+        "lio_odom_topic": str(fc.get("lio_odom_topic", "/lidar_inertial/odom")) if lidar_on else "",
         "ekf_odom_topic": str(fc.get("ekf_odom_topic", "ekf/odometry")),
         "ekf_reset_topic": str(fc.get("ekf_reset_topic", "~/ekf_reset")),
         "publish_ekf_tf": bool(fc.get("publish_ekf_tf", True)),
@@ -823,9 +825,6 @@ def _build_fcu_control_node(
         "delays.vslam_pos_ms": int((fc.get("delays_ms") or {}).get("vslam_pos", 100)),
         "delays.vslam_vel_ms": int((fc.get("delays_ms") or {}).get("vslam_vel", 100)),
         "delays.vslam_yaw_ms": int((fc.get("delays_ms") or {}).get("vslam_yaw", 100)),
-        "delays.icp_pos_ms": int((fc.get("delays_ms") or {}).get("icp_pos", 80)),
-        "delays.icp_vel_ms": int((fc.get("delays_ms") or {}).get("icp_vel", 80)),
-        "delays.icp_yaw_ms": int((fc.get("delays_ms") or {}).get("icp_yaw", 80)),
         "delays.baro_ms": int((fc.get("delays_ms") or {}).get("baro", 50)),
         "delays.mag_ms": int((fc.get("delays_ms") or {}).get("mag", 25)),
         "ext_nav_align": str(fc.get("ext_nav_align", "gps_compass")),
