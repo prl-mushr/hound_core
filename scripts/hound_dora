@@ -132,6 +132,12 @@ def running():
     return found
 
 
+def missing_cameras(cfg, listing):
+    """Cameras of the graph that are not in the output of rs-enumerate-devices."""
+    return [f"{name} (serial {n['params']['serial_number']})" for name, n in cfg["nodes"].items()
+            if n["kind"] == "camera" and n["params"]["serial_number"] not in listing.split()]
+
+
 def problems(ssot, cfg):
     """What would make the start fail or the car stand still, one line each."""
     out, nodes, live = [], cfg["nodes"], "play" not in cfg
@@ -217,6 +223,10 @@ def start(args):
     print(f"\nSettings: {file}\nStarts:   {', '.join(cfg['nodes'])}")
     if missing := [k for k in NOT_IN_DORA if on(ssot.get(k))]:
         print(f"Enabled in the SSoT but not part of the dora graph, so NOT started: {', '.join(missing)}")
+    if not args.play:
+        listing = subprocess.run(["rs-enumerate-devices", "-s"], capture_output=True, text=True).stdout
+        for c in missing_cameras(cfg, listing):  # no reason to stop: the other cameras work without it
+            print(f"WARNING   {c} is not plugged in: it will send blank images")
     bad = problems(ssot, cfg)
     for b in bad:
         print(f"PROBLEM   {b}")

@@ -81,3 +81,10 @@ def test_health_names_silent_nodes_and_lists_times():
     text = "\n".join(hd.health_lines({"mapping": s | {"time": 100.0}, "lidar": s | {"time": 90.0, "values": []}}, 101.0))
     assert "SILENT for 11 s" in text and text.count("SILENT") == 1
     assert "loop 1" in text and "48.10" in text and "70.25" in text
+
+
+def test_missing_cameras_are_named():
+    cfg = hd.config(ssot("stereo_composite"), "/map")
+    serials = [str(c["serial_number"]) for c in SSOT["stereo_composite"]["cameras"].values()]
+    assert hd.missing_cameras(cfg, "Intel RealSense D455  " + "  5.17\n".join(serials)) == []
+    assert hd.missing_cameras(cfg, serials[0]) == [f"camera_left (serial {serials[1]})", f"camera_right (serial {serials[2]})"]

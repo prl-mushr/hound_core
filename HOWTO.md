@@ -44,7 +44,7 @@ source /root/colcon_ws/install/setup.bash
 One command starts everything that is enabled in `config/SSoT.yaml`. In the container:
 
 ```bash
-hound_dora start --check    # only check: devices, lidar, files, settings
+hound_dora start --check    # only check: devices, cameras, lidar, files, settings
 hound_dora start            # start; Ctrl-C ends all of it
 hound_dora start --ros      # also sends the outputs as ROS topics, for RViz
 ```
