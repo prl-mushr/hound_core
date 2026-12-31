@@ -1270,7 +1270,7 @@ def build_hound_mapping_node(
             if lidar_composite_deskew_enabled(lidar)
             else bool(nvblox.get("use_lidar_motion_compensation", False))
         ),
-        "map_clear_rate_hz": float(nvblox.get("map_clear_rate_hz", 20.0)),
+        "map_clear_rate_hz": float(nvblox.get("map_clear_rate_hz", 1.0)),
         "map_clear_topic": str(nvblox.get("map_clear_topic", "~/map_clear")),
         "mapper_rate_hz": float(
             nvblox.get(
@@ -1914,7 +1914,7 @@ def _mesh_pf_init_bb(mesh_pf: dict) -> dict:
     return {}
 
 
-_MESH_PF_INT = {"mushr_init_headings", "mushr_conf_history", "mushr_regions", "mushr_regional_rounds"}
+_MESH_PF_INT = {"mushr_init_samples", "mushr_init_beams", "mushr_init_particles", "mushr_conf_history", "mushr_regions", "mushr_regional_rounds"}
 
 
 def build_mesh_pf_node(

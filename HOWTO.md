@@ -57,6 +57,7 @@ Not in the dora graph yet: HAL monitor, bag recorder, ArUco, TTS, operator page.
 From a second shell:
 
 ```bash
+hound_dora health                   # what is wrong, and p50 and p95 of every part's time
 hound_dora send goal 5 0            # x y [yaw] in odom; add "map" for the map frame
 hound_dora send cancel              # drop the goal or mission: the car stops
 hound_dora send mission             # the mission file again, from its first waypoint

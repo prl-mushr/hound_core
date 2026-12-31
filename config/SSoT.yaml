@@ -328,7 +328,7 @@ fcu_control:
   ext_nav_align: gps_compass
   # Ext-nav (VSLAM/ICP) sticky: Mahalanobis n-sigma on consecutive raw Δ
   # (pos + att). Fail / first lock → retune sticky to EKF, drop that sample.
-  ext_nav_sticky_gate_nsigma: 5.0
+  ext_nav_sticky_gate_nsigma: 3.0
   ekf_cpu: 2
   ll_cpu: 3
   system_id: 255
@@ -563,7 +563,7 @@ nvblox:
   # mapper_rate_hz locks the worker (integrate + BEV + sleep) and LocalMap.
   # Latest sensor frame is taken each tick. map_clear is radius trim.
   mapper_rate_hz: 10.0
-  map_clear_rate_hz: 10.0
+  map_clear_rate_hz: 1.0  # each clear checks every block
   # LayerCake save / prior BEV
   layer_cake_path: "/root/colcon_ws/maps/Allen_backside_0/hound_tsdf.layercake"
   # save_elevation.py default out (empty → <layer_cake stem>.elev.yaml).
@@ -796,7 +796,7 @@ nav:
     throttle_threshold: 0.0
 
   Planner_config:
-    unstuck_expansions: 625
+    unstuck_expansions: 2500
     experiment_info_default:
       resolution: 1.0
       epsilon: &epsilon [0.5, 0.5, 0.3925, 2.0]
@@ -805,7 +805,7 @@ nav:
       tolerance: 0.125
       max_level: 6
       division_factor: 2
-      max_expansions: 625
+      max_expansions: 2500
       hysteresis: 100
       bidirectional: true
       # Optional GPU batching of successor expansions (IGHA*).
@@ -813,8 +813,9 @@ nav:
       #   enabled: true
       #   num_interpolation_points: 5
       #   num_perturbations: 3
+      bidirectional_mode: fast  # with preemption off; needs the kernels of simplified_nav_models (IGHAStar's own get slower)
       preemptive_expansion:
-        enabled: true
+        enabled: false
         min_preemptive: 50
         max_preemptive: 100
       node_info:

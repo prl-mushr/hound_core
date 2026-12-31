@@ -65,3 +65,10 @@ def test_commands():
     for bad in (["goal", "1"], ["goal", "nan", "1"], ["goal", "a", "b"], ["fly"], ["cancel", "now"], ["tune"]):
         with pytest.raises(ValueError):
             hd.message(bad)
+
+
+def test_health_names_silent_nodes_and_lists_times():
+    s = {"message": "ok", "values": [{"key": "time loop 1", "value": "p50 48.100 p95 70.250 n 600"}]}
+    text = "\n".join(hd.health_lines({"mapping": s | {"time": 100.0}, "lidar": s | {"time": 90.0, "values": []}}, 101.0))
+    assert "SILENT for 11 s" in text and text.count("SILENT") == 1
+    assert "loop 1" in text and "48.10" in text and "70.25" in text

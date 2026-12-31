@@ -7,6 +7,8 @@
   hound_dora start --record DIR    also record the raw sensor data (about 80 GB an hour)
   hound_dora start --play REC      a recording instead of the sensors; the FCU, VESC and NTRIP links stay closed
 
+  hound_dora health                what is wrong, and how long every part takes (p50 and p95 of its last 500 runs)
+
   hound_dora send goal X Y [YAW] [map]   drive to this place (m, rad) in odom, or in the map
   hound_dora send cancel                 drop the goal or mission: the car stops
   hound_dora send mission                start the mission file again, from its first waypoint
@@ -32,7 +34,7 @@ import yaml
 
 CORE = Path(__file__).resolve().parent.parent
 SRC = CORE.parent
-SOCKET = "/tmp/hound_dora.sock"
+SOCKET, HEALTH = "/tmp/hound_dora.sock", "/tmp/hound_dora_health.json"
 NOT_IN_DORA = ("aruco_registration", "viz", "hal_monitor", "bag_recorder", "tts", "segmentation", "yolo_world")
 SENSORS = {"stereo_composite_modular_node": "camera", "ess_depth_node": "nn_depth"}
 ROBOT_NODES = {"stereo_composite_modular_node", "lidar_mesh_composite_node", "hound_fcu_control_modular_node", "mapping_node",
@@ -289,6 +291,25 @@ def send(args):
         print(f"sent {output} {body or ''}")
 
 
+def health_lines(health, now):
+    """The text of `hound_dora health`, from {component: its newest status and the "time" it came}."""
+    out = [f"{'':16}{'part':50}{'p50 ms':>9}{'p95 ms':>9}{'runs':>9}"]
+    for name, s in health.items():
+        silent = now - s["time"]
+        out.append(f"{name:16}" + (f"SILENT for {silent:.0f} s" if silent > 3 else s["message"]))
+        for v in s["values"]:
+            if v["key"].startswith("time "):
+                _, p50, _, p95, _, n = v["value"].split()
+                out.append(f"{'':16}{v['key'][5:]:50}{float(p50):9.2f}{float(p95):9.2f}{n:>9}")
+    return out
+
+
+def health(_):
+    if not Path(HEALTH).exists() or time.time() - Path(HEALTH).stat().st_mtime > 3:
+        sys.exit("hound_dora does not run.")
+    print("\n".join(health_lines(json.loads(Path(HEALTH).read_text()), time.time())))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
@@ -298,6 +319,7 @@ if __name__ == "__main__":
     p.add_argument("--record", metavar="DIR")
     p.add_argument("--play", metavar="REC")
     p.set_defaults(run=start)
+    sub.add_parser("health").set_defaults(run=health)
     p = sub.add_parser("send")
     p.add_argument("command", nargs=argparse.REMAINDER)
     p.set_defaults(run=lambda a: send(a) if a.command else sys.exit(__doc__))

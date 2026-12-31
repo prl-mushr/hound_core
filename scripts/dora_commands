@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""dora node: passes what `hound_dora send` sends on to the graph. Input: tick."""
+"""dora node: passes what `hound_dora send` sends on to the graph, and keeps the newest health message of every node in a
+file for `hound_dora health`. Inputs: tick, health_NODE."""
 import json
 import os
 import socket
+import time
 
 from dora import Node
-from perception_models.dora_io import encode
+from perception_models.dora_io import decode, encode
 
-SOCKET = "/tmp/hound_dora.sock"  # as in hound_dora
+SOCKET, HEALTH = "/tmp/hound_dora.sock", "/tmp/hound_dora_health.json"  # as in hound_dora
 
 if __name__ == "__main__":
     node = Node()
@@ -16,9 +18,19 @@ if __name__ == "__main__":
     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     s.bind(SOCKET)
     s.setblocking(False)
+    health, next_file = {}, 0.0
     for ev in node:
         if ev["type"] == "STOP":
             break
+        if ev["type"] == "INPUT" and ev["id"].startswith("health_"):
+            for status in decode(ev["value"])[1]["status"]:
+                health[status["name"]] = status | {"time": time.time()}
+            continue
+        if time.monotonic() >= next_file:
+            next_file = time.monotonic() + 1.0
+            with open(HEALTH + ".new", "w") as f:
+                json.dump(health, f)
+            os.replace(HEALTH + ".new", HEALTH)  # a reader never sees half a file
         while True:
             try:
                 output, kind, body = json.loads(s.recv(65536))
