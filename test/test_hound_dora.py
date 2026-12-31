@@ -50,6 +50,15 @@ def test_parts_that_are_off_stay_off():
     assert n["fcu"]["params"]["ll.lidar_timeout_s"] == 0.0  # or the car never drives without a lidar
 
 
+def test_mapper_gets_settings_the_old_launch_does_not_know():
+    s = ssot("stereo_composite", "fcu_control", "nvblox")
+    s["nvblox"].update(prior_columns_path="/no/columns", prior_sigma_z_m=0.2, dyn={"max_coast_s": 2.0})
+    cfg = hd.config(s, "/map")
+    params = cfg["nodes"]["mapping"]["params"]
+    assert params["prior_columns_path"] == "/no/columns" and params["prior_sigma_z_m"] == 0.2 and params["dyn.max_coast_s"] == 2.0
+    assert "nvblox.prior_columns_path: /no/columns" in "\n".join(hd.problems(s, cfg))
+
+
 def test_problems_are_named():
     s = ssot("stereo_composite", "nav", "yoloe")
     s["stereo_composite"]["cameras"].pop("camera_left")

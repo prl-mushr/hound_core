@@ -275,7 +275,7 @@ launch:
 
 # In-process FCU: libmavconn + EKF + LL (+ optional VESC / NTRIP).
 # enabled is the master switch — nested vesc/ntrip/ll/ekf are ignored when false.
-# ros2 topic pub --once /hound_fcu_control/ekf_reset std_msgs/msg/Empty
+# Reset the EKF: ekf_reset (dora), clear_state (old ROS launch)
 fcu_control:
   enabled: false
   ll_controller: ackermann
@@ -577,6 +577,9 @@ nvblox:
   # Hole-fill from this cake: no live surface → elev+cost; live floor but no
   # color (skipped none) → prior cost only. Empty path = off.
   prior_fill_enabled: false
+  # dora only: a prior map as height ranges per cell, placed by the particle filter. Empty = off. hound_mapping/dora/README.md
+  # lists its other settings; every one of them works here.
+  prior_columns_path: ""
   # Authored no-go overlay (author_lethal_rviz). Empty = all free.
   # Mask stays in yaml frame_id (map); T_odom_map from /tf_static is applied
   # live each LocalMap (ArUco then mesh_pf). Restart mapping after editing the file.
@@ -1026,8 +1029,8 @@ yoloe:
   mask_readout_file: mask_readout.tsv  # in this folder. How the mapper turns the bits into its map layers
   inst_conf: 0.1
   tracked: ["person", "bicycle", "car", "truck"]
-  weights: /root/colcon_ws/src/reverse_lexical_grounding/data/weights/yoloe-26l-seg.pt
-  text_encoder_dir: /root/colcon_ws/src/reverse_lexical_grounding/data/weights
-  # Built for 3 cameras and 64 prompts (scripts/build_yoloe_soft_engines.sh, on branch dora of perception_models).
+  # scripts/build_hound_stack.sh downloads the weights and builds the engines, for 3 cameras and 64 prompts.
+  weights: /root/colcon_ws/src/perception_models/data/weights/yoloe-26l-seg.pt
+  text_encoder_dir: /root/colcon_ws/src/perception_models/data/weights
   encoder: /root/colcon_ws/src/perception_models/data/bench26n/yoloe26l_top8inst_b3_encoder_fp16.engine
   decoder: /root/colcon_ws/src/perception_models/data/bench26n/yoloe26l_top8inst_b3_decoder_k64_fp16.engine

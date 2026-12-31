@@ -1,186 +1,98 @@
 #!/usr/bin/env bash
-# Clone / update HOUND colcon src repos for the SSoT stack and check out the
-# branches used on the reference Jetson.
+# Clones everything the robot needs next to hound_core, or updates it. hound_core is the only repo you clone yourself:
+#   git clone -b dora https://github.com/prl-mushr/hound_core.git && bash hound_core/scripts/clone_hound_stack.sh
+# Then, in the container: bash hound_core/scripts/build_hound_stack.sh. docs/context.md has the whole setup.
 #
-# Usage (from anywhere):
-#   bash /path/to/hound_core/scripts/clone_hound_stack.sh
-#   bash .../clone_hound_stack.sh /home/hound/colcon_ws/src
-#   SRC_DIR=~/colcon_ws/src bash .../clone_hound_stack.sh --pull
-#
-# Env:
-#   SRC_DIR   Destination for clones (default: <hound_core>/../ i.e. colcon_ws/src)
-#   PULL=1    Also fast-forward pull after checkout (or pass --pull)
-#
-# Does not build, install Docker, or download TensorRT engines.
-set -euo pipefail
+# Run it again to update: it only fast-forwards. A repo with other commits or changes in the way stays as it is and is named at the end.
+# Optional argument: the folder for the clones (default: the one that holds hound_core).
+set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_SRC="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-SRC_DIR="${SRC_DIR:-${DEFAULT_SRC}}"
-PULL="${PULL:-0}"
+CORE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SRC="${1:-$(dirname "${CORE}")}"
+mkdir -p "${SRC}" && cd "${SRC}" || exit 1
+# git refuses folders of another user (container and host): allow it for this process only.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 
-for arg in "$@"; do
-  case "$arg" in
-    --pull|-p) PULL=1 ;;
-    --help|-h)
-      sed -n '2,20p' "$0"
-      exit 0
-      ;;
-    -*)
-      echo "Unknown flag: $arg" >&2
-      exit 2
-      ;;
-    *)
-      SRC_DIR="$arg"
-      ;;
-  esac
-done
-
-mkdir -p "${SRC_DIR}"
-SRC_DIR="$(cd "${SRC_DIR}" && pwd)"
-cd "${SRC_DIR}"
-
-# git may refuse "dubious ownership" on some mounts; scope to this process only.
-export GIT_CONFIG_COUNT=1
-export GIT_CONFIG_KEY_0=safe.directory
-export GIT_CONFIG_VALUE_0='*'
-
-echo "[hound] SRC_DIR=${SRC_DIR}  pull=${PULL}"
-
-# name|url|branch[|recursive]
-# Covers SSoT blocks (enabled + disabled) and build deps (vesc, Livox, …).
-# Pinned to remotes/branches on the reference Jetson (/home/hound/colcon_ws/src).
+# name | url | branch, or the commit that the robot runs | patch, from composite_sensing/patches
 REPOS=(
-  # Core / launch / SSoT
-  "hound_core|https://github.com/prl-mushr/hound_core.git|feature/multicam-batch"
-  "mushr|https://github.com/prl-mushr/mushr.git|jazzy"
+  "hound_core|https://github.com/prl-mushr/hound_core.git|dora"
+  "composite_sensing|https://github.com/sidtalia/composite_sensing.git|dora"   # sensors, localisation, flight control
+  "hound_mapping|https://github.com/sidtalia/hound_mapping.git|dora"
+  "perception_models|https://github.com/sidtalia/perception_models.git|dora"
+  "hound_nav|https://github.com/sidtalia/hound_nav.git|dora"
 
-  # Sensing (stereo_composite, lidar, mesh_pf)
-  "composite_sensing|https://github.com/sidtalia/composite_sensing.git|feature/multicam-batch"
-  "Livox-SDK2|https://github.com/sidtalia/Livox-SDK2.git|master"
-  "unilidar_sdk|https://github.com/unitreerobotics/unilidar_sdk.git|main"
-  "pointcloud_deskewer|https://github.com/sidtalia/pointcloud_deskewer.git|main"
-
-  # Mapping (SSoT key: nvblox) + RViz LocalMap display
-  "hound_mapping|https://github.com/sidtalia/hound_mapping.git|feature/multicam-batch-authoring"
-  "hound_rviz_plugins|https://github.com/sidtalia/hound_rviz_plugins.git|main"
-
-  # Perception (segmentation, yolo_world) + ArUco detector (pip, not ament)
-  "perception_models|https://github.com/sidtalia/perception_models.git|feature/multicam-batch"
-  "nanosam-src|https://github.com/NVIDIA-AI-IOT/nanosam.git|main"
-  "dense_aruco|https://github.com/sidtalia/dense_aruco.git|main"
-  "aruco_registration|https://github.com/sidtalia/aruco_registration.git|main"
-
-  # Viz
-  "hound_viz|https://github.com/sidtalia/hound_viz.git|main"
-
-  # FCU / EKF / VESC (fcu_control); serial_driver lives in transport_drivers
-  "inertial_nav_ros2|https://github.com/sidtalia/inertial_nav_ros2.git|main"
-  "Inertial_nav_shim|https://github.com/sidtalia/Inertial_nav_shim.git|main"
+  "Inertial_nav_shim|https://github.com/sidtalia/Inertial_nav_shim.git|main"   # the EKF, submodule nav_filter (private)
+  "inertial_nav_ros2|https://github.com/sidtalia/inertial_nav_ros2.git|main"   # its frame conversions (private)
   "vesc_ros2|https://github.com/sidtalia/vesc_ros2.git|ros2_implementation"
-  "mavros|https://github.com/prl-mushr/mavros.git|ros2"
-  "transport_drivers|https://github.com/ros-drivers/transport_drivers.git|main"
+  "mavros|https://github.com/prl-mushr/mavros.git|ros2"                        # libmavconn
+  "transport_drivers|https://github.com/ros-drivers/transport_drivers.git|0af598879560099b1069f9ad03d99f10684279ea"  # serial_driver
+  "Livox-SDK2|https://github.com/sidtalia/Livox-SDK2.git|master"
+  "FAST_LIO|https://github.com/hku-mars/FAST_LIO.git|7cc4175de6f8ba2edf34bab02a42195b141027e9|ikd_tree_snapshot.patch"
+  "fast_gicp|https://github.com/koide3/fast_gicp.git|0e7ec1441c99f7be453db2ea216d5de029387417|fast_gicp_cuda13.patch"
 
-  # Nav (Dora manager / planner / controller)
-  "hound_nav|https://github.com/sidtalia/hound_nav.git|main"
   "mppi|https://github.com/sidtalia/MPPI.git|main"
-  "IGHAStar|https://github.com/personalrobotics/IGHAStar.git|ESDF_support"
-  "robin-hood-hashing|https://github.com/martinus/robin-hood-hashing.git|master"
+  "IGHAStar|https://github.com/personalrobotics/IGHAStar.git|main"
+  "simplified_nav_models|https://github.com/sidtalia/Navigation_dynamics_models_cuda.git|main"
 
-  # Camera–lidar calib (optional; native arm64 via scripts/vlcal/install_vlcal_deps.sh)
-  "direct_visual_lidar_calibration|https://github.com/koide3/direct_visual_lidar_calibration.git|main|recursive"
+  "mushr|https://github.com/prl-mushr/mushr.git|jazzy"                         # starts the container
+  "hound_rviz_plugins|https://github.com/sidtalia/hound_rviz_plugins.git|main" # RViz display of the map (private)
+  # Only for the old ROS launch:
+  "hound_interface|https://github.com/sidtalia/hound_interface.git|main"       # operator page (private)
+  "hound_viz|https://github.com/sidtalia/hound_viz.git|main"
+  "aruco_registration|https://github.com/sidtalia/aruco_registration.git|main"
+  "dense_aruco|https://github.com/sidtalia/dense_aruco.git|main"
 )
+# colcon must not build these.
+IGNORE=(Livox-SDK2 FAST_LIO IGHAStar Inertial_nav_shim simplified_nav_models dense_aruco)
 
-# Packages that must not be built by colcon as ROS pkgs.
-COLCON_IGNORE_PKGS=(
-  Livox-SDK2
-  nanosam-src
-  IGHAStar
-  Inertial_nav_shim
-  unilidar_sdk
-  dense_aruco
-  robin-hood-hashing
-)
-
-ensure_repo() {
-  local name="$1" url="$2" branch="$3" extra="${4:-}"
-  local path="${SRC_DIR}/${name}"
-  local clone_args=(--branch "${branch}" --single-branch)
-  [[ "${extra}" == *recursive* ]] && clone_args+=(--recurse-submodules)
-
-  if [[ ! -d "${path}/.git" ]]; then
-    echo "[hound] clone ${name} (${branch})"
-    git clone "${clone_args[@]}" "${url}" "${path}"
-  else
-    echo "[hound] update ${name} → ${branch}"
-    # Prefer the expected origin URL (e.g. forks).
-    local cur
-    cur="$(git -C "${path}" remote get-url origin 2>/dev/null || true)"
-    if [[ -n "${cur}" && "${cur}" != "${url}" && "${cur}" != "${url%.git}" && "${cur%.git}" != "${url}" ]]; then
-      echo "[hound]   origin was ${cur}; setting to ${url}"
-      git -C "${path}" remote set-url origin "${url}"
-    fi
-    git -C "${path}" fetch origin --prune || {
-      echo "[hound]   WARN: fetch failed for ${name}; using existing remotes" >&2
-    }
-    # Detach-safe checkout of the tracking branch.
-    if git -C "${path}" show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
-      git -C "${path}" checkout -B "${branch}" "origin/${branch}"
-    elif git -C "${path}" show-ref --verify --quiet "refs/heads/${branch}"; then
-      git -C "${path}" checkout "${branch}"
-    else
-      echo "[hound]   ERROR: branch ${branch} missing for ${name}" >&2
-      return 1
-    fi
-    if [[ "${PULL}" == "1" ]]; then
-      git -C "${path}" pull --ff-only origin "${branch}" || {
-        echo "[hound]   WARN: ff-only pull failed for ${name} (local commits?)" >&2
-      }
-    fi
-    if [[ "${extra}" == *recursive* ]]; then
-      git -C "${path}" submodule update --init --recursive || {
-        echo "[hound]   WARN: submodule update failed for ${name}" >&2
-      }
-    fi
-  fi
-
-  local head
-  head="$(git -C "${path}" rev-parse --short HEAD)"
-  echo "[hound]   ${name} @ ${branch} (${head})"
+same_repo() {  # https and ssh addresses of one repo are the same
+  [[ "$(sed -E 's#^(https://|git@|ssh://git@)##; s#:#/#; s#\.git$##' <<<"${1,,}")" == "$(sed -E 's#^https://##; s#\.git$##' <<<"${2,,}")" ]]
 }
 
-failed=0
+get() {
+  local name="$1" url="$2" ref="$3" patch="$4"
+  if [[ "${ref}" =~ ^[0-9a-f]{40}$ ]]; then  # one fixed version: nothing to update
+    [[ -d "${name}" ]] && return 0
+    # Into .new first: a clone that stops half-way must not look finished in the next run.
+    rm -rf "${name}.new"
+    git clone -q "${url}" "${name}.new" && git -C "${name}.new" checkout -q "${ref}" &&
+      git -C "${name}.new" submodule update -q --init --recursive || return 1
+    if [[ -n "${patch}" ]]; then
+      patch -s -p1 -d "${name}.new" <"composite_sensing/patches/${patch}" || return 1
+    fi
+    mv "${name}.new" "${name}"
+  elif [[ ! -d "${name}" ]]; then
+    git clone -q --recurse-submodules -b "${ref}" "${url}" "${name}"
+  else
+    local origin
+    origin="$(git -C "${name}" remote get-url origin)" || return 1
+    same_repo "${origin}" "${url}" || { echo "  its origin is ${origin}, not ${url}"; return 1; }
+    git -C "${name}" fetch -q origin "+refs/heads/${ref}:refs/remotes/origin/${ref}" || return 1
+    if git -C "${name}" show-ref -q --verify "refs/heads/${ref}"; then
+      git -C "${name}" checkout -q "${ref}" -- || return 1
+    else
+      git -C "${name}" checkout -q -b "${ref}" "refs/remotes/origin/${ref}" || return 1
+    fi
+    git -C "${name}" merge -q --ff-only "refs/remotes/origin/${ref}" && git -C "${name}" submodule update -q --init --recursive
+  fi
+}
+
+failed=()
 for entry in "${REPOS[@]}"; do
-  IFS='|' read -r name url branch extra <<<"${entry}"
-  if ! ensure_repo "${name}" "${url}" "${branch}" "${extra}"; then
-    failed=1
+  IFS='|' read -r name url ref patch <<<"${entry}"
+  if get "${name}" "${url}" "${ref}" "${patch}"; then
+    printf '%-24s %s\n' "${name}" "$(git -C "${name}" log -1 --format='%h %cs %s' | cut -c1-90)"
+  else
+    printf '%-24s FAILED\n' "${name}"
+    failed+=("${name}")
   fi
 done
-
-for name in "${COLCON_IGNORE_PKGS[@]}"; do
-  path="${SRC_DIR}/${name}"
-  if [[ -d "${path}" ]]; then
-    touch "${path}/COLCON_IGNORE" 2>/dev/null || \
-      echo "[hound] WARN: could not write COLCON_IGNORE in ${name}" >&2
-    echo "[hound] COLCON_IGNORE → ${name}"
-  fi
+for name in "${IGNORE[@]}"; do
+  [[ -d "${name}" ]] && touch "${name}/COLCON_IGNORE"
 done
 
-echo
-echo "[hound] done. Next (inside mushr_jazzy / ROS env):"
-echo "  1) Build Livox SDK:  cd ${SRC_DIR}/Livox-SDK2 && mkdir -p build && cd build && cmake .. && make -j\$(nproc)"
-echo "  2) Dep scripts:      composite_sensing/scripts/install_deps.sh"
-echo "                      perception_models/scripts/install_deps.sh"
-echo "                      hound_viz/scripts/install_deps.sh"
-echo "     (composite_sensing install_deps.sh installs glslang-tools — required for mesh_pf Vulkan RT)"
-echo "  3) pip install -e ${SRC_DIR}/dense_aruco   # ArUco detector (COLCON_IGNORE)"
-echo "  4) bash ${SRC_DIR}/hound_core/scripts/setup_tts.sh   # Piper voices"
-echo "  5) colcon build --symlink-install"
-echo "  6) Rebuild TRT engines (perception_models/scripts/build_all_engines.sh)"
-echo "  7) Edit hound_core/config/SSoT.yaml for this robot (serials, IPs, ttys)"
-echo "  optional vlcal: bash ${SRC_DIR}/hound_core/scripts/vlcal/install_vlcal_deps.sh"
-
-if [[ "${failed}" -ne 0 ]]; then
-  echo "[hound] one or more repos failed" >&2
+if ((${#failed[@]})); then
+  echo -e "\nNot cloned or not updated: ${failed[*]}. The messages above say why. A private repo needs a GitHub login that may read it."
   exit 1
 fi
+echo -e "\nNext, in the container: bash ${CORE}/scripts/build_hound_stack.sh"

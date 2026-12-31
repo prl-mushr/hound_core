@@ -91,6 +91,9 @@ def config(ssot, mapping_exe):
         nodes["mesh_pf"] = {"kind": "mesh_pf", "params": params}
     if on(mapping):
         params = common.build_hound_mapping_node(mapping, sc, ssot.get("segmentation") or {}, lidar)["parameters"][0]
+        # The builder knows only the older settings: hand on all others too. The mapper ignores what it does not know.
+        params = {k: v for k, v in mapping.items() if not isinstance(v, dict)} | {
+            f"dyn.{k}": v for k, v in (mapping.get("dyn") or {}).items()} | params
         if on(yoloe):
             params |= {"use_mask_maps": True, "dyn.enabled": True, "mask_readout_file": str(CORE / "config" / yoloe["mask_readout_file"])}
         nodes["mapping"] = {"kind": "mapping", "path": str(mapping_exe), "params": params}
@@ -153,7 +156,7 @@ def problems(ssot, cfg):
         mesh = Path(param("mesh_pf", "map_file") or "(not set)")
         need(mesh, "mesh_pf.map_file")
         need(mesh.with_suffix(".traversable"), "the particle filter's map (ros2 run composite_sensing make_traversable MAP)")
-    for key in ("lethal_map_path", "prior_layer_cake_path", "mask_readout_file"):
+    for key in ("lethal_map_path", "prior_layer_cake_path", "prior_columns_path", "mask_readout_file"):
         need(param("mapping", key), f"nvblox.{key}")
     if "yoloe" in nodes:
         for key in ("yoloe_weights", "yoloe_trt_encoder", "yoloe_soft_decoder"):

@@ -45,6 +45,7 @@ alias cs='cd "$ROS_WORKSPACE" && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Re
 alias clear_map='ros2 topic pub --once -w 1 /hound_mapping/map_clear std_msgs/msg/Empty "{}"'
 alias clear_state='ros2 topic pub --once -w 1 /hound_fcu_control/ekf_reset std_msgs/msg/Empty "{}"'
 alias hound_dora='/root/colcon_ws/src/hound_core/scripts/hound_dora'
+alias ekf_reset='hound_dora send ekf_reset'
 alias rviz='rviz2 -d /root/colcon_ws/src/hound_core/config/display_config.rviz'
 alias rviz_sim='rviz2 -d /root/colcon_ws/src/hound_core/config/display_config.rviz --ros-args -p use_sim_time:=true'
 alias vlcal='cd /root/colcon_ws/src/hound_core/scripts/vlcal && ./run_vlcal.sh apply_ssot --write'

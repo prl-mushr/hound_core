@@ -1,0 +1,17 @@
+[Unit]
+Description=CUDA MPS for the GPU nodes in the mushr_jazzy container
+Documentation=https://docs.nvidia.com/deploy/mps/
+After=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+# Inside the container, because MPS clients must share the daemon's /tmp/nvidia-mps and IPC namespace.
+# On Jetson the daemon needs the two folders; CUDA programs find /tmp/nvidia-mps without a variable.
+# While the container is down the exec fails and is tried again, so MPS is on a few seconds after every container start.
+ExecStart=/usr/bin/docker exec -e CUDA_MPS_PIPE_DIRECTORY=/tmp/nvidia-mps -e CUDA_MPS_LOG_DIRECTORY=/var/log/nvidia-mps mushr_jazzy sh -c 'mkdir -p /tmp/nvidia-mps /var/log/nvidia-mps && exec nvidia-cuda-mps-control -f'
+ExecStop=/usr/bin/docker exec -e CUDA_MPS_PIPE_DIRECTORY=/tmp/nvidia-mps -e CUDA_MPS_LOG_DIRECTORY=/var/log/nvidia-mps mushr_jazzy sh -c 'echo quit | nvidia-cuda-mps-control'
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

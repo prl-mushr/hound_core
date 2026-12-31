@@ -20,10 +20,12 @@ mushr_jazzy
 | `cs` | Release `colcon build` of the workspace. Then `source install/setup.bash`. |
 | `rviz` | `rviz2 -d .../hound_core/config/display_config.rviz` |
 | `rviz_sim` | Same command, with `use_sim_time:=true` (bag `/clock`). |
-| `clear_map` | Clear the live TSDF (`/hound_mapping/map_clear`). |
-| `clear_state` | Reset the EKF (`/hound_fcu_control/ekf_reset`). |
-| `trigger_aruco` | Run ArUco once (`/aruco_registration/trigger`). |
-| `reset_mesh_pf` | Pause mesh_pf until the next ArUco hunt (`/mesh_pf/reset`). |
+| `hound_dora` | Start the robot, ask its health, send it commands (below). |
+| `ekf_reset` | Reset the EKF (`hound_dora send ekf_reset`). |
+| `clear_map` | Old ROS launch: clear the live TSDF (`/hound_mapping/map_clear`). |
+| `clear_state` | Old ROS launch: reset the EKF (`/hound_fcu_control/ekf_reset`). |
+| `trigger_aruco` | Old ROS launch: run ArUco once (`/aruco_registration/trigger`). |
+| `reset_mesh_pf` | Old ROS launch: pause mesh_pf until the next ArUco hunt (`/mesh_pf/reset`). |
 | `vlcal` | Write vlcal extrinsics into SSoT (`apply_ssot --write`). |
 | `show_mesh` | Publish marker `/ply_mesh` for the low-poly map OBJ. |
 
@@ -366,7 +368,7 @@ On a live robot, `wait_for_aruco_hunt` holds the node. The hold ends when `exper
 
 If the seed TF is missing after a hunt, the node stays idle and draws no bbox. Call `~/global_localization` to scatter the PF bbox again. For a bag replay, use `rviz_sim`.
 
-Vulkan RT (`raycast_backend: auto`) needs `libvulkan-dev` and `glslang-tools` at cmake time. On a fresh box, run `composite_sensing/scripts/install_deps.sh` before the first `colcon build` of `composite_sensing`. The one-time notes are in `hound_core/docs/context.md` §4b.
+Vulkan RT (`raycast_backend: auto`) needs `libvulkan-dev` and `glslang-tools` at cmake time. `scripts/build_hound_stack.sh` installs both on a fresh box.
 
 Startup must print `backend=vulkan`. `backend=embree` with no `Vulkan RT unavailable` line means the build used Embree only. Install those packages. Then run:
 
