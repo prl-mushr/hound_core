@@ -1463,6 +1463,7 @@ def build_nav_dora_actions(nav: dict) -> list:
         ),
         "path_topic": str(nav.get("path_topic", "/mission/path")),
         "goal_topic": str(nav.get("goal_topic", "/goal_pose")),
+        "plan_frame": str(nav.get("plan_frame", "odom")),
         "cmd_topic": str(nav.get("cmd_topic", "/hound_nav/cmd_ackermann")),
         "plan_topic": str(nav.get("plan_topic", "/hound_nav/local_plan")),
         "plan_markers_topic": str(
