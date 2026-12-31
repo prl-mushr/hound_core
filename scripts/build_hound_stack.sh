@@ -8,6 +8,7 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WS="$(dirname "${SRC}")"
 [[ -f /opt/ros/jazzy/setup.bash ]] || { echo "No ROS here: run this in the container (mushr_jazzy)."; exit 1; }
 source /opt/ros/jazzy/setup.bash
+export CMAKE_POLICY_VERSION_MINIMUM=3.5  # the image's CMake 4 refuses the older CMakeLists (Livox SDK) without it
 step() { echo -e "\n=== $*"; }
 
 fetch() {  # url file sha256
