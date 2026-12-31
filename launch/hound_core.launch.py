@@ -1,8 +1,8 @@
-"""Mission / algorithm tier for HOUND (composite sensing, EKF, control, seg).
+"""Mission / algorithm tier for HOUND (composite sensing, EKF, control).
 
 Bring-up is staggered (launch.stage_delay_s, default 5s between enabled stages):
   HAL → bag_recorder → tts → stereo_composite (VSLAM) → fcu_control (EKF+LL) →
-  lidar → aruco_registration → segmentation → yolo_world → nvblox → …
+  lidar → aruco_registration → nvblox → …
 
 fcu_control.enabled is a master switch (nested vesc/ntrip/ll/ekf only when on).
 Camera + VSLAM come only from composite_sensing (stereo_composite).
@@ -20,7 +20,6 @@ from pathlib import Path
 import yaml
 from launch import LaunchDescription
 from launch.actions import (
-    ExecuteProcess,
     LogInfo,
     TimerAction,
 )
@@ -35,11 +34,9 @@ from hound_launch_common import (  # noqa: E402
     build_aruco_registration_nodes,
     build_mesh_pf_node,
     build_hound_mapping_node,
-    build_segmentation_dora_actions,
     build_viz_node,
     build_nav_dora_actions,
     build_unitree_lidar_actions,
-    dump_temp_yaml,
     find_ssot,
     lidar_uses_composite,
 )
@@ -66,72 +63,6 @@ def _schedule_stages(stages: list, delay_s: float) -> list:
             out.append(TimerAction(period=float(t), actions=batch))
         t += float(delay_s)
     return out
-
-
-def _build_yolo_world_dora_actions(yw: dict) -> list:
-    """Start dora YOLO-World detector (stashed class embeddings + per-frame detect)."""
-    import json
-    import os
-    import tempfile
-
-    from ament_index_python.packages import get_package_prefix, get_package_share_directory
-
-    classes = [str(c) for c in (yw.get("classes") or ["person"])]
-    if bool(yw.get("ensure_person", True)) and "person" not in classes:
-        classes = ["person"] + classes
-
-    cfg = {
-        "model": str(yw.get("model", "yolov8s-world.pt")),
-        "classes": classes,
-        "ensure_person": bool(yw.get("ensure_person", True)),
-        "conf": float(yw.get("conf", 0.25)),
-        "imgsz": int(yw.get("imgsz", 640)),
-        "half": bool(yw.get("half", True)),
-        "device": str(yw.get("device", "cuda:0")),
-        "color_topic": str(yw.get("color_topic", "/camera/color/image_raw")),
-        "detections_topic": str(yw.get("detections_topic", "/yolo_world/detections")),
-        "viz_overlay": bool(yw.get("viz_overlay", False)),
-        "overlay_topic": str(yw.get("overlay_topic", "/yolo_world/overlay")),
-        "yolo_world_engine": str(yw.get("yolo_world_engine", "") or ""),
-        "profile": bool(yw.get("profile", True)),
-        "profile_every": int(yw.get("profile_every", 30)),
-        "timing_log": str(yw.get("timing_log", "") or ""),
-    }
-
-    cfg_tf = tempfile.NamedTemporaryFile(
-        mode="w", delete=False, prefix="hound_yolo_", suffix=".json"
-    )
-    json.dump(cfg, cfg_tf, indent=2)
-    cfg_tf.close()
-
-    share = get_package_share_directory("perception_models")
-    prefix = get_package_prefix("perception_models")
-    lib = os.path.join(prefix, "lib", "perception_models")
-    src_py = Path("/root/colcon_ws/src/perception_models/scripts/dora_yolo_world")
-    if not src_py.is_file():
-        src_py = Path("/home/hound/colcon_ws/src/perception_models/scripts/dora_yolo_world")
-    yolo_py = str(src_py if src_py.is_file() else Path(lib) / "dora_yolo_world")
-    src_df = src_py.parent.parent / "dora" / "yolo_world_dataflow.yml"
-    template = src_df if src_df.is_file() else Path(share) / "dora" / "yolo_world_dataflow.yml"
-    text = template.read_text(encoding="utf-8").replace("__YOLO_PY__", yolo_py)
-    df_tf = tempfile.NamedTemporaryFile(
-        mode="w", delete=False, prefix="hound_yolo_df_", suffix=".yml"
-    )
-    df_tf.write(text)
-    df_tf.close()
-
-    print(
-        f"[hound_core] yolo_world ENABLED (dora): model={cfg['model']} "
-        f"classes={cfg['classes']} imgsz={cfg['imgsz']} half={cfg['half']}"
-    )
-    return [
-        ExecuteProcess(
-            cmd=["dora", "run", df_tf.name],
-            additional_env={"HOUND_YOLO_CONFIG": cfg_tf.name},
-            output="screen",
-            name="hound_yolo_dora",
-        )
-    ]
 
 
 def _iter_ssot_cameras(sc: dict) -> list[tuple[str, dict]]:
@@ -733,49 +664,6 @@ def _build_stereo_composite_actions(
     return actions
 
 
-def _build_vesc_actions(vesc: dict) -> list:
-    port = str(vesc.get("port", "/dev/ttyACM0"))
-    respawn = bool(vesc.get("respawn", True))
-    start_delay_s = float(vesc.get("start_delay_s", 0.0))
-    wheel_odom = vesc.get("wheel_odom") or {}
-
-    telemetry_hz = float(vesc.get("telemetry_hz", 50.0))
-    nodes = [
-        Node(
-            package="vesc_driver",
-            executable="vesc_driver_node",
-            name="vesc_driver",
-            output="screen",
-            parameters=[{"port": port, "telemetry_hz": telemetry_hz}],
-            remappings=[("sensors/core", "/sensors/core")],
-            respawn=respawn,
-        ),
-    ]
-
-    if bool(wheel_odom.get("enabled", False)):
-        nodes.append(
-            Node(
-                package="hound_core",
-                executable="wheel_odom_node",
-                name="wheel_odom_node",
-                output="screen",
-                parameters=[{
-                    "erpm_gain": float(wheel_odom.get("erpm_gain", 3166.6)),
-                    "output_topic": str(
-                        wheel_odom.get("output_topic", "/mavros/vision_pose/vis_odom")
-                    ),
-                    "min_publish_interval_s": float(
-                        wheel_odom.get("min_publish_interval_s", 0.1)
-                    ),
-                }],
-            )
-        )
-
-    if start_delay_s > 0.0:
-        return [TimerAction(period=start_delay_s, actions=nodes)]
-    return nodes
-
-
 def _build_fcu_control_node(
     fc: dict, vesc: dict | None = None, nav_cmd_topic: str | None = None, *, lidar_on: bool = True
 ) -> Node:
@@ -903,8 +791,6 @@ def generate_launch_description():
     tts = ssot.get("tts", {})
     mesh_pf = ssot.get("mesh_pf", {})
     aruco = ssot.get("aruco_registration", {})
-    seg = ssot.get("segmentation", {})
-    yw = ssot.get("yolo_world", {})
     launch_cfg = ssot.get("launch", {})
     lidar = ssot.get("lidar", {})
 
@@ -921,8 +807,6 @@ def generate_launch_description():
     tts_enabled = bool(tts.get("enabled", False))
     mesh_pf_enabled = bool(mesh_pf.get("enabled", False))
     aruco_enabled = bool(aruco.get("enabled", False))
-    seg_enabled = bool(seg.get("enabled", False))
-    yolo_enabled = bool(yw.get("enabled", False))
     lidar_enabled = bool(lidar.get("enabled", False))
 
     # nvblox people mask needs depth aligned to color.
@@ -934,19 +818,12 @@ def generate_launch_description():
             )
             sc = dict(sc)
             sc["align_depth"] = True
-        if not seg_enabled:
-            print(
-                "[hound_core] nvblox use_people_mask=true but segmentation DISABLED "
-                "-> people mask remaps will stall until SAM publishes"
-            )
 
     aruco_needs_color = aruco_enabled and str(
         aruco.get("source", "aruco")
     ).strip().lower() != "file"
     need_color = (
-        seg_enabled
-        or yolo_enabled
-        or aruco_needs_color
+        aruco_needs_color
         or (nvblox_enabled and bool(nvblox.get("use_color", True)))
     )
     need_depth = nvblox_enabled and bool(nvblox.get("use_depth", False))
@@ -1086,42 +963,6 @@ def generate_launch_description():
     else:
         print("[hound_core] aruco_registration DISABLED")
 
-    # 6) segmentation (dora: encoder -> FiLM/SAM refine)
-    seg_acts = []
-    if seg_enabled:
-        replay_mode = bool(seg.get("replay_mode", False))
-        if has_camera_source or replay_mode:
-            seg_for_dora = dict(seg)
-            if yolo_enabled:
-                prompts = dict(seg_for_dora.get("prompts") or {})
-                if isinstance(prompts, dict) and "people" in prompts:
-                    prompts = {k: v for k, v in prompts.items() if k != "people"}
-                    seg_for_dora["prompts"] = prompts
-                seg_for_dora["yolo_owns_people"] = True
-                seg_for_dora["yolo_detections_topic"] = str(
-                    yw.get("detections_topic", "/yolo_world/detections")
-                )
-                print(
-                    "[hound_core] yolo_world.on → CLIPSeg people prompts removed; "
-                    "NanoSAM people from YOLO boxes"
-                )
-            seg_acts = build_segmentation_dora_actions(seg_for_dora)
-        else:
-            print("[hound_core] segmentation skipped (no stereo_composite)")
-    else:
-        print("[hound_core] segmentation DISABLED")
-
-    # 6b) YOLO-World
-    yolo_acts = []
-    if yolo_enabled:
-        yw_replay = bool(yw.get("replay_mode", False))
-        if has_camera_source or yw_replay:
-            yolo_acts = _build_yolo_world_dora_actions(yw)
-        else:
-            print("[hound_core] yolo_world skipped (no stereo_composite)")
-    else:
-        print("[hound_core] yolo_world DISABLED")
-
     # hound_mapping (SSoT key: nvblox)
     nvblox_acts = []
     if nvblox_enabled:
@@ -1137,7 +978,7 @@ def generate_launch_description():
                     "[hound_core] nvblox bag_replay_mode: starting mapper without "
                     "stereo_composite (expect bag + --clock)"
                 )
-            nvblox_acts = [build_hound_mapping_node(nvblox, sc, seg, lidar)]
+            nvblox_acts = [build_hound_mapping_node(nvblox, sc, lidar)]
     else:
         print("[hound_core] nvblox DISABLED")
 
@@ -1168,8 +1009,6 @@ def generate_launch_description():
         ("lidar", lidar_acts),
         ("mesh_pf", mesh_pf_acts),
         ("aruco_registration", aruco_acts),
-        ("segmentation", seg_acts),
-        ("yolo_world", yolo_acts),
         ("nvblox", nvblox_acts),
         ("nav", nav_acts),
         ("viz", viz_acts),

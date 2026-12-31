@@ -6,8 +6,7 @@
 #   mesh_pf           mesh particle filter (Vulkan RT / Embree, optional)
 #   fcu_control       MAVLink + EKF + LL + vesc + ntrip
 #   nvblox            hound_mapping LocalMap
-#   segmentation      Dora CLIPSeg + NanoSAM
-#   yolo_world        Dora YOLO-World
+#   yoloe             YOLOE masks for the map and the tracker (dora only)
 #   nav               Dora manager / planner / controller
 #   viz               Viser browser
 #   aruco_registration  ArUco detect + held map←odom TF (prior maps / inpaint)
@@ -425,7 +424,7 @@ nvblox:
   # Debug: ignore seg; paint TSDF color all-white. Unobserved stays grey
   # (unobserved_luminance) so camera FOV coverage is visible.
   debug_semantic_all_traversable: true
-  # Skip segmentation.traversability_colors.none on color integrate (unknown).
+  # Skip pixels of the colour [0, 0, 255] (unknown) on color integrate.
   skip_semantic_none: true
   use_people_mask: false
   people_mask_topic: "/segmentation/refined_people_mask"
@@ -940,86 +939,6 @@ tts:
       type: bool
       on_true: "Recording started"
       on_false: "Recording stopped"
-
-# Dora CLIPSeg → NanoSAM refine.
-segmentation:
-  enabled: false
-  replay_mode: false
-  model: "CIDAS/clipseg-rd16"
-  prompts:
-    traversable: ["ground", "dirt", "grass"]
-    non_traversable: ["tree", "wall", "pillar", "steps"]
-    people: ["people"]
-  suppress_prompts: []
-  aggregate: "max"
-  clipseg_vision_engine: "/root/colcon_ws/src/perception_models/data/clipseg_vision_rd16_224_b3.engine"
-  clipseg_film_engine: "/root/colcon_ws/src/perception_models/data/clipseg_film_rd16_224_b3_p9.engine"
-  input_res: 224
-  threshold: 0.5 # try changing this to 0.3
-  traversability_colors:
-    traversable: [255, 255, 255]
-    non_traversable: [0, 0, 0]
-    people: [0, 0, 0]
-    # Distinct from trav/non_trav. Mapper skips these pixels on color integrate
-    # (unknown → leave voxel unobserved; do not paint). nvblox.skip_semantic_none.
-    none: [0, 0, 255]
-  compile_mode: "reduce-overhead"
-  color_topic: "/camera_front/color/image_raw"
-  color_topics:
-    - "/camera_front/color/image_raw"
-    - "/camera_left/color/image_raw"
-    - "/camera_right/color/image_raw"
-  camera_names: ["camera_front", "camera_left", "camera_right"]
-  clipseg_batch_n: 3
-  # Multi-cam without HW genlock: latest-frame (not ApproxSync on now() stamps).
-  rgb_sync_mode: latest   # latest | approx
-  # Only used when rgb_sync_mode=approx (live 3-cam now() spans often ~50–80 ms).
-  rgb_sync_slop_s: 0.10
-  # Quiet Dora rate / e2e spam while debugging mapper.
-  rgb_sync_diag: false
-  e2e_log: false
-  labels_topic: "/segmentation/labels"
-  publish_coarse_traversability: false
-  coarse_traversability_topic: "/segmentation/coarse_traversability"
-  coarse_people_mask_topic: "/segmentation/coarse_people_mask"
-  viz_overlay: false
-  overlay_topic: "/segmentation/overlay"
-  overlay_alpha: 0.5
-  sam_min_area: 0.002
-  sam_max_boxes: 6
-  sam_max_boxes_manip: 8
-  sam_image_encoder: "/root/colcon_ws/src/perception_models/data/resnet18_image_encoder_512_dyn.engine"
-  sam_mask_decoder: "/root/colcon_ws/src/perception_models/data/mobile_sam_mask_decoder_batched_512.engine"
-  sam_image_size: 512
-  pipeline_queue_size: 3
-  use_cuda_streams: true
-  profile: false
-  profile_every: 30
-  sam_node: true
-  positive_groups: ["traversable"]
-  negative_groups: ["non_traversable"]
-  sam_traversability_topic: "/segmentation/refined_traversability"
-  sam_people_mask_topic: "/segmentation/refined_people_mask"
-  sam_overlay: false
-  sam_overlay_topic: "/segmentation/refined_overlay"
-
-# Dora YOLO-World (when on: CLIPSeg people prompts stripped; SAM people from YOLO).
-yolo_world:
-  enabled: false
-  model: "yolov8s-world.pt"
-  classes: ["person", "chair", "door", "table", "bag"]
-  ensure_person: true
-  conf: 0.25
-  imgsz: 640
-  half: true
-  device: "cuda:0"
-  color_topic: "/camera_front/color/image_raw"
-  viz_overlay: false
-  overlay_topic: "/yolo_world/overlay"
-  yolo_world_engine: ""
-  profile: false
-  profile_every: 30
-  replay_mode: false
 
 # YOLOE, only in the dora graph (scripts/hound_dora): one 64-bit mask per pixel, one bit per prompt. With it on, the mapper
 # keeps the bits in its voxels and tracks people and vehicles.

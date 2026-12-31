@@ -35,7 +35,7 @@ import yaml
 CORE = Path(__file__).resolve().parent.parent
 SRC = CORE.parent
 SOCKET, HEALTH = "/tmp/hound_dora.sock", "/tmp/hound_dora_health.json"
-NOT_IN_DORA = ("aruco_registration", "viz", "hal_monitor", "bag_recorder", "tts", "segmentation", "yolo_world")
+NOT_IN_DORA = ("aruco_registration", "viz", "hal_monitor", "bag_recorder", "tts")
 SENSORS = {"stereo_composite_modular_node": "camera", "ess_depth_node": "nn_depth"}
 ROBOT_NODES = {"stereo_composite_modular_node", "lidar_mesh_composite_node", "hound_fcu_control_modular_node", "mapping_node",
                "hound_mapping_dora", "mesh_pf_node", "mesh_pf_dora", "dora"}
@@ -90,7 +90,7 @@ def config(ssot, mapping_exe):
             "init_from_tf": False, "wait_for_aruco_hunt": False, "global_init_on_start": True}
         nodes["mesh_pf"] = {"kind": "mesh_pf", "params": params}
     if on(mapping):
-        params = common.build_hound_mapping_node(mapping, sc, ssot.get("segmentation") or {}, lidar)["parameters"][0]
+        params = common.build_hound_mapping_node(mapping, sc, lidar)["parameters"][0]
         # The builder knows only the older settings: hand on all others too. The mapper ignores what it does not know.
         params = {k: v for k, v in mapping.items() if not isinstance(v, dict)} | {
             f"dyn.{k}": v for k, v in (mapping.get("dyn") or {}).items()} | params

@@ -154,38 +154,12 @@ speak Recording started          # alias → /hound/speak
 
 Add phrases under `tts.events` in SSoT. Those topics use Bool, Empty, or String.
 
-## Perception models only
+## Bag: mapping only (ROS)
 
-CLIPSeg + NanoSAM + YOLO-World, no mapping, no cameras, no nav. Ignores `segmentation.enabled` and `yolo_world.enabled`. RGB comes from the bag. YOLO-World reads the front camera only. Stage timing stays off unless `segmentation.profile` / `yolo_world.profile` is set in SSoT. With `segmentation.timing_log` set, those samples also append to that file.
-
-```bash
-ros2 launch hound_core hound_seg_mapping.launch.py mapping:=false \
-  bag:=/root/colcon_ws/bags_old/hound_2026_08_30-17_13_10
-```
-
-## Bag: seg + mapping
-
-`hound_seg_mapping.launch.py` does not start cameras, lidar, the EKF, or nav. It reads bag RGB, lidar, and TF/odom. It ignores `segmentation.enabled` and `nvblox.enabled`.
-
-The default `prefix` is empty. An empty prefix uses SSoT names (`/hound_mapping/local_map`). `prefix:=debug` writes outputs under `/debug/...`. Those outputs do not replace bag topics. Inputs stay on SSoT names.
-
-```bash
-ros2 launch hound_core hound_seg_mapping.launch.py bag:=/path/to/bag
-# or split:
-ros2 launch hound_core hound_seg_mapping.launch.py
-ros2 bag play /path/to/bag --clock
-```
-
-Keep bag topics. Write under `/debug`:
+`hound_seg_mapping.launch.py` starts the ROS mapper alone. It reads bag lidar, cameras and TF/odom. It ignores `nvblox.enabled`. With `prefix:=debug` the outputs go under `/debug/...` and do not replace bag topics.
 
 ```bash
 ros2 launch hound_core hound_seg_mapping.launch.py prefix:=debug bag:=/path/to/bag
-```
-
-Wall clock (no `/clock`):
-
-```bash
-ros2 launch hound_core hound_seg_mapping.launch.py use_sim_time:=false
 ```
 
 ### Planner problems from a bag

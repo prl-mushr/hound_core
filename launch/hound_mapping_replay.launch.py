@@ -46,7 +46,6 @@ def _setup(context, *args, **kwargs):
 
     sc = dict(ssot.get("stereo_composite") or {})
     nvblox = dict(ssot.get("nvblox") or {})
-    seg = dict(ssot.get("segmentation") or {})
     lidar = dict(ssot.get("lidar") or {})
 
     prefix = (
@@ -80,7 +79,7 @@ def _setup(context, *args, **kwargs):
                 "(no data until bag play --clock; play from THIS same ROS env)"
             )
         ),
-        build_hound_mapping_node(nvblox, sc, seg, lidar),
+        build_hound_mapping_node(nvblox, sc, lidar),
     ]
     if bag:
         acts.append(

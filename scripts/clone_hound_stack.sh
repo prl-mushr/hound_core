@@ -95,4 +95,4 @@ if ((${#failed[@]})); then
   echo -e "\nNot cloned or not updated: ${failed[*]}. The messages above say why. A private repo needs a GitHub login that may read it."
   exit 1
 fi
-echo -e "\nNext, in the container: bash ${CORE}/scripts/build_hound_stack.sh"
+echo -e "\nNext, in the container: bash /root/colcon_ws/src/hound_core/scripts/build_hound_stack.sh"

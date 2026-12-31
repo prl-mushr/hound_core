@@ -2,7 +2,7 @@
 
 Reads the bag with the pure-python `rosbags` library (no ROS 1 install needed),
 converts each message to its ROS 2 equivalent, and publishes it with the bag's
-original timing so downstream nodes (e.g. dora segmentation, Isaac VSLAM) see a
+original timing so downstream nodes (e.g. Isaac VSLAM) see a
 realistic stream for offline evaluation.
 
 Requires (pip, install inside your container):  pip install rosbags
@@ -15,7 +15,7 @@ ros2 run hound_core bag_replay /root/colcon_ws/bags/hound_25.bag --info
 # Replay everything at real-time:
 ros2 run hound_core bag_replay /root/colcon_ws/bags/hound_25.bag
 
-# Replay only the color stream (already on the topic clipseg wants), looping:
+# Replay only the color stream in a loop:
 ros2 run hound_core bag_replay /root/colcon_ws/bags/hound_25.bag \
     --topics /camera/color/image_raw --loop
 

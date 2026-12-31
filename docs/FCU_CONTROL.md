@@ -32,7 +32,7 @@ robot — see `config/SSoT.holonomic.example.yaml` for the mecanum layout.
 | `vesc` (if `fcu_control.vesc.enabled`) | — | UART `requestState` @ `vesc.telemetry_hz` → `FcuBus.vesc`; edge republishes `/sensors/core` |
 | `ntrip` (if `ntrip.enabled`) | — | Caster HTTP → complete RTCM3 frames on `FcuBus.rtcm` (FIFO, not latest-wins) |
 
-Hot path uses `LatestSlot` (`include/hound_core/fcu_slots.hpp`) with `fresh` /
+Hot path uses `LatestSlot` (`include/composite_sensing/fcu/fcu_slots.hpp`) with `fresh` /
 `consume_fresh` for GPS/VSLAM/ICP. No 200 Hz IMU on DDS.
 No `mavros_msgs` on the ROS edge — stock `std_msgs` / `nav_msgs` / `sensor_msgs` only.
 When VESC is embedded, launch does not start standalone `vesc_driver` (exclusive VESC tty).
@@ -143,10 +143,12 @@ Same vision stream can feed both (`send_vision_to_fcu: true`). Diff
 
 ## Files
 
-- `src/hound_fcu_control_modular_node.cpp` — ROS wire-up + registry selection
-- `src/ackermann_ll_controller.cpp` / `src/holonomic_ll_controller.cpp` — controllers
-- `src/vesc_runner.cpp` — in-process VESC UART telemetry → `FcuBus.vesc`
-- `src/ntrip_runner.cpp` — NTRIP caster client → `FcuBus.rtcm`
-- `src/mavlink_bridge.cpp` — FCU/GCS MAVLink
-- `include/hound_core/fcu_slots.hpp` — shared bus
-- `include/hound_core/low_level_controller.hpp` — pluggable interface
+In `composite_sensing`:
+
+- `src/fcu/hound_fcu_control_modular_node.cpp` — ROS wire-up + registry selection
+- `src/fcu/ackermann_ll_controller.cpp` / `src/fcu/holonomic_ll_controller.cpp` — controllers
+- `src/fcu/vesc_runner.cpp` — in-process VESC UART telemetry → `FcuBus.vesc`
+- `src/fcu/ntrip_runner.cpp` — NTRIP caster client → `FcuBus.rtcm`
+- `src/fcu/mavlink_bridge.cpp` — FCU/GCS MAVLink
+- `include/composite_sensing/fcu/fcu_slots.hpp` — shared bus
+- `include/composite_sensing/fcu/low_level_controller.hpp` — pluggable interface
