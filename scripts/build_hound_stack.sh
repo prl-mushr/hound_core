@@ -46,10 +46,10 @@ step "colcon"
 cd "${WS}"
 [[ -d "${SRC}/vesc" ]] && touch "${SRC}/vesc/COLCON_IGNORE"  # mushr_install.bash clones it: the same packages as vesc_ros2
 # On its own: only fast_gicp may see these CUDA flags (sm_87 = Orin).
-colcon build --packages-select fast_gicp --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_VGICP_CUDA=ON -DBUILD_apps=OFF \
+colcon build --base-paths src --packages-select fast_gicp --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_VGICP_CUDA=ON -DBUILD_apps=OFF \
   -DCUDA_NVCC_FLAGS=-arch=sm_87 -DCMAKE_CXX_FLAGS=-I/usr/local/cuda/include/cccl
 source install/setup.bash
-colcon build --packages-skip fast_gicp --packages-up-to composite_sensing hound_mapping perception_models hound_nav hound_core \
+colcon build --base-paths src --packages-skip fast_gicp --packages-up-to composite_sensing hound_mapping perception_models hound_nav hound_core \
   hound_rviz_plugins --cmake-args -DCMAKE_BUILD_TYPE=Release -DHOUND_DORA_ROOT="${DORA}" \
   -DHOUND_ARROW_DIR="$(python3 -c 'import os, pyarrow; print(os.path.dirname(pyarrow.__file__))')"
 
